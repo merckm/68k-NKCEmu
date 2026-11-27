@@ -25,7 +25,7 @@
 
 #ifndef HEADER__MOUSE
 #define HEADER__MOUSE
-#include <termios.h>
+#include <stdbool.h>
 #include "nkc.h"
 
 typedef struct {

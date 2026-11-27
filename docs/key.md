@@ -6,7 +6,7 @@ The KEY Interface is a simple parallel keyboard interface for the NDR-Klein-Comp
 The following features are currently implemented:
 
 1. Normal key operations with translation of individual scan codes to the ASCII characters.
-2. Support of pasting the clipboard into the GDP64 input window. We can't use CTRL-V to paste, as the CTRL-<Key> sequences are used in the NDR-Klein computer to enter ASCII codes 0-31. If you have a 105 key-keyboard, you can use the 'Insert' key above the cursor block to paste the clipboard content.
+2. Support of pasting the clipboard into the GDP64 input window. We can't use CTRL-V to paste, as the CTRL-<Key> sequences are used in the NDR-Klein computer to enter ASCII codes 0-31. If you have a 105 key-keyboard, you can use Alt+'Insert' (the 'Insert' key above the cursor block) to paste the clipboard content. Without Alt the 'Insert' key sends the NKC code 0x16 like the PS/2 keyboard of the FPGA.
 ![Key-Insert](./Tast-Key.png).
 For Laptops and other keyboards, without the dedicated 'Insert' key, you can use the push-botton 'Paste' on the front panel window.
 23. Support to set the DIP switches in the configuration file. 
@@ -41,3 +41,13 @@ The meaning of the individual bits are:
 ## References
 
 1. Description on NDR-NKC.de (https://www.ndr-nkc.de/compo/io/key.htm)
+
+## Key mapping
+
+The keyboard is decoded like the PS/2 keyboard of the Tang Nano FPGA (`PS2_Decoder.vhd`):
+the physical key is translated with the FPGA table (German layout), e.g. Backspace = 0x7F,
+Delete = 0x07, Insert = 0x16, Home = 0x11 'S', End = 0x11 'D', F1..F12 send the editor
+sequences, Ctrl+Esc and Ctrl+Alt+Del reset the NKC. The codes are buffered in a FIFO.
+
+Emulator functions use the Alt key: Alt+F1 full screen, Alt+F2 rewind the cassette,
+Alt+F3 reset, Alt+F4 trace on/off, Alt+F12 release the captured mouse, Alt+Insert paste.

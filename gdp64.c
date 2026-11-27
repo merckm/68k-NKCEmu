@@ -34,11 +34,16 @@
  * reside in this file too
  */
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 #include <time.h>
 #include <sys/time.h>
 #include "ef9366charset.h"
 #include "gdp64.h"
+#ifdef GDP_COLOR
+#include "gdp_color.h"
+#include "gdp_font_fpga.h"
+#endif
 #include "log.h"
 #include "util.h"
 #include "config.h"
@@ -68,7 +73,30 @@ const Uint32 fg32 = 0x10A413FF;
 /*
   Begin of all SDL related functions
 */
-void DrawPixel(SDL_Surface *sc, int x, int y, Uint8 R, Uint8 G, Uint8 B)
+/* VRAM values for foreground / background pixels of the write page */
+static BYTE pixFg(void)
+{
+#ifdef GDP_COLOR
+    if (g_gdp.actualWritePage != GDP_GUI_PAGE)
+        return g_gdpColor.mode ? gdp_color_fg() : (BYTE)(gdp_color_fg() << 4);
+#endif
+    return GDP_PIX_FG;
+}
+
+static BYTE pixBg(void)
+{
+#ifdef GDP_COLOR
+    if (g_gdp.actualWritePage != GDP_GUI_PAGE)
+        return g_gdpColor.mode ? gdp_color_bg() : (BYTE)(gdp_color_bg() << 4);
+#endif
+    return GDP_PIX_BG;
+}
+
+/*
+ x, y in screen coordinates (y = 0 is the top line).
+ wrPixel: true = foreground (write pen / set character pixel), false = background.
+ */
+void DrawPixel(int x, int y, bool wrPixel)
 {
     if (x < 0 || x > 511)
         return; /* Pen is outside of the screen */
@@ -76,268 +104,131 @@ void DrawPixel(SDL_Surface *sc, int x, int y, Uint8 R, Uint8 G, Uint8 B)
         return; /* same in y direction */
     // XOR mode active when (1.) Draw-pen is selected and (2.) XOR_EN bit is set
     const bool xor_en = (((g_gdp.regs.seite & 0x01)!=0) && ((g_gdp.regs.ctrl1 & 0x02)!=0));
+    BYTE *p = &g_gdp.vram[g_gdp.actualWritePage][(255 - y) * GDP_X_RES + x];
+    const BYTE color = wrPixel ? pixFg() : pixBg();
 
-    Uint32 color = SDL_MapRGB(sc->format, R, G, B);
-
-    switch (sc->format->BytesPerPixel)
-    {
-    case 1:
-    { /* vermutlich 8 Bit */
-        Uint8 *bufp;
-
-        for (int i = 0; i < g_gdp.xmag; i++)
-        {
-            for (int j = 0; j < g_gdp.ymag; j++)
-            {
-                bufp = (Uint8 *)sc->pixels + (y * g_gdp.ymag + j) * sc->pitch + (x * g_gdp.xmag + i);
-                if (xor_en) {
-                    *bufp ^= color;
-                }else{
-                    *bufp = color;
-                }
-            }
-        }
-    }
-    break;
-
-    case 2:
-    { /* vermutlich 15 Bit oder 16 Bit */
-        Uint16 *bufp;
-
-        for (int i = 0; i < g_gdp.xmag; i++)
-        {
-            for (int j = 0; j < g_gdp.ymag; j++)
-            {
-                bufp = (Uint16 *)sc->pixels + (y * g_gdp.ymag + j) * sc->pitch / 2 + (x * g_gdp.xmag + i);
-                if (xor_en) {
-                    *bufp ^= color;
-                }else{
-                    *bufp = color;
-                }
-            }
-        }
-    }
-    break;
-
-    case 3:
-    { /* langsamer 24-Bit-Modus, selten verwendet */
-        Uint8 *bufp;
-
-        for (int i = 0; i < g_gdp.xmag; i++)
-        {
-            for (int j = 0; j < g_gdp.ymag; j++)
-            {
-                bufp = (Uint8 *)sc->pixels + (y * g_gdp.ymag + j) * sc->pitch + (x * g_gdp.xmag + i) * 3;
-                bufp = (Uint8 *)sc->pixels + (y * g_gdp.ymag + j) * sc->pitch + (x * g_gdp.xmag + i);
-                if (SDL_BYTEORDER == SDL_LIL_ENDIAN)
-                {
-                    if (xor_en) {
-                        bufp[0] ^= color;
-                        bufp[1] ^= (color >> 8);
-                        bufp[2] ^= (color >> 16);
-                    }else{
-                        bufp[0] = color;
-                        bufp[1] = color >> 8;
-                        bufp[2] = color >> 16;
-                    }
-                }
-                else
-                {
-                    if (xor_en) {
-                        bufp[2] ^= color;
-                        bufp[1] ^= (color >> 8);
-                        bufp[0] ^= (color >> 16);
-                    }else{
-                        bufp[2] = color;
-                        bufp[1] = color >> 8;
-                        bufp[0] = color >> 16;
-                    }
-                }
-            }
-        }
-    }
-    break;
-
-    case 4:
-    { /* vermutlich 32 Bit */
-        Uint32 *bufp;
-
-        for (int i = 0; i < g_gdp.xmag; i++)
-        {
-            for (int j = 0; j < g_gdp.ymag; j++)
-            {
-                bufp = (Uint32 *)sc->pixels + (y * g_gdp.ymag + j) * sc->pitch / 4 + (x * g_gdp.xmag + i);
-                if (xor_en) {
-                    *bufp ^= color;
-                }else{
-                    *bufp = color;
-                }
-            }
-        }
-    }
-    break;
-    }
+#ifdef GDP_COLOR
+    /* like the FPGA: XOR only for foreground pixels, background is always written */
+    if (xor_en && wrPixel)
+#else
+    if (xor_en)
+#endif
+        *p ^= color;
+    else
+        *p = color;
     g_gdp.contentChanged = 1;
 }
 
-void DrawChar(unsigned char c)
+/* Pixel in a gap of the line style: the FPGA doesn't write it */
+#ifdef GDP_COLOR
+#define DrawGap(x, y, inv)
+#else
+#define DrawGap(x, y, inv) DrawPixel(x, y, inv)
+#endif
+
+/* 4x4 block: symbol 0x81 of the GDP936X font ROM */
+static const unsigned char block4x4[5] = {0xF0, 0xF0, 0xF0, 0xF0, 0x00};
+
+#ifdef GDP_COLOR
+/* Character RAM of the GDP936X: page 0 standard set, page 1 user set (GDP register 14).
+   Initialised once like the FPGA RAM (the content survives a reset). */
+static unsigned char g_font[2 * GDP_FONT_PAGE_SIZE];
+#endif
+
+/*
+ Draws a 5x8 symbol at the pen position like gdp_character.vhd:
+ column pass j (0..5*xSize-1) and row step k (0..8*ySize-1), bit 7 is the bottom row.
+   normal:  x = penX + j (+ k if tilted), y = penY + k
+   rotated: x = penX - k,                y = penY + j (+ k if tilted)
+ The pen position advances by advance * xSize (rotated: advance * ySize in y),
+ also when the pen is up.
+ */
+static void DrawGlyph(const unsigned char glyph[5], int advance)
 {
-//    log_debug("GDP64: Draw char %c %d  at %d-%d", c, c, g_gdp.regs.penX, g_gdp.regs.penY);
+    int xSize = (g_gdp.regs.csize & 0xF0) >> 4;
+    int ySize = (g_gdp.regs.csize & 0x0F);
+    if (xSize == 0)
+        xSize = 16;
+    if (ySize == 0)
+        ySize = 16;
+    const bool tilted = (g_gdp.regs.ctrl2 & 4) != 0;
+    const bool rotated = (g_gdp.regs.ctrl2 & 8) != 0;
 
-    /* draws a char at the current position of the pen */
-    int realX = g_gdp.regs.penX;        /* x coordinate is running exactly as it's on the PC */
-    int realY = 255 - g_gdp.regs.penY;  /* PC has y-coordinate 0 in the upper left corner, NKC has it in the lower left */
-    unsigned char c_off = c - ' '; /* calulate down to array base */
-    int x, y;                      /* loop variables */
-    int xSize = 0;
-    int ySize = 0;
-
-    if (c_off > 96)
-        return;          /* wasn't an ASCII character or block */
     if (g_gdp.regs.ctrl1 & 1) /* is Pen down? else just calculate new coordinates */
     {
-        if (SDL_MUSTLOCK(g_gdp.pages[g_gdp.actualWritePage]))
-        {
-            if (SDL_LockSurface(g_gdp.pages[g_gdp.actualWritePage]) < 0)
-            {
-                return;
-            }
-        }
         /* is pen in writing or deleting mode? */
-        SDL_Color pen;
-        if (g_gdp.regs.ctrl1 & 2)
-            pen = fg;
-        else
-            pen = bg;
-
-        /* calculate sizing in X and Y directions */
-        xSize = (g_gdp.regs.csize & 0xF0) >> 4;
-        if (xSize == 0)
-            xSize = 16;
-        ySize = (g_gdp.regs.csize & 0x0F);
-        if (ySize == 0)
-            ySize = 16;
-        for (x = 0; x < 5; x++)
+        const bool pen = (g_gdp.regs.ctrl1 & 2) != 0;
+#ifdef GDP_COLOR
+        /* CTRL2 bit 5 with write pen: also the background of the character cell */
+        const bool withBg = ((g_gdp.regs.ctrl2 & 0x20) != 0) && pen;
+#else
+        const bool withBg = false;
+#endif
+        for (int j = 0; j < 5 * xSize; j++)
         {
-            for (y = 0; y < 8; y++)
+            for (int k = 0; k < 8 * ySize; k++)
             {
-                if ((charset[c_off][x] & 128 >> y) != 0)
-                {
-                    // draw pixel block, depending on magnification
-                    for (int x1 = 0; x1 < xSize; x1++)
-                    {
-                        for (int y1 = 0; y1 < ySize; y1++)
-                        {
-                            if (g_gdp.regs.ctrl2 & 8)
-                                DrawPixel(g_gdp.pages[g_gdp.actualWritePage], realX - y * ySize - y1, realY - x * xSize - x1, pen.r, pen.g, pen.b);
-                            else
-                                DrawPixel(g_gdp.pages[g_gdp.actualWritePage], realX + x * xSize + x1, realY - y * ySize - y1, pen.r, pen.g, pen.b);
-                        }
-                    }
-                }
-                if (g_gdp.regs.ctrl2 & 4)
-                {
-                    if (g_gdp.regs.ctrl2 & 8)
-                        realY--;
-                    else
-                        realX++;
-                }
+                const bool isSet = (glyph[j / xSize] & (0x80 >> (k / ySize))) != 0;
+                if (!isSet && !withBg)
+                    continue;
+                const int shift = tilted ? k : 0;
+                const int x = rotated ? g_gdp.regs.penX - k : g_gdp.regs.penX + j + shift;
+                const int y = rotated ? g_gdp.regs.penY + j + shift : g_gdp.regs.penY + k;
+                DrawPixel(x, 255 - y, withBg ? isSet : pen);
             }
-            if (g_gdp.regs.ctrl2 & 4) // tilted
-            {
-                if (g_gdp.regs.ctrl2 & 8)
-                    realY += 8;
-                else
-                    realX -= 8;
-            }
-        }
-
-        if (SDL_MUSTLOCK(g_gdp.pages[g_gdp.actualWritePage]))
-        {
-            SDL_UnlockSurface(g_gdp.pages[g_gdp.actualWritePage]);
         }
     }
     // Now correct penX and penY
-    if (g_gdp.regs.ctrl2 & 8)
-        g_gdp.regs.penY += 6 * xSize;
+    if (rotated)
+        g_gdp.regs.penY += advance * ySize;
     else
-        g_gdp.regs.penX += 6 * xSize; // char width + 1
+        g_gdp.regs.penX += advance * xSize;
+}
+
+#ifdef GDP_COLOR
+/* Symbol from the character RAM, page selected by CTRL2 bit 4 (the emulator GUI uses page 0) */
+static void DrawSymbol(unsigned char symbol, int advance)
+{
+    const bool user = (g_gdp.regs.ctrl2 & 0x10) && g_gdp.actualWritePage != GDP_GUI_PAGE;
+    const int page = user ? GDP_FONT_PAGE_SIZE : 0;
+    const int base = (symbol - 0x20) * 5;
+    unsigned char glyph[5];
+    for (int col = 0; col < 5; col++)
+        glyph[col] = g_font[page + ((base + col) & (GDP_FONT_PAGE_SIZE - 1))];
+    DrawGlyph(glyph, advance);
+}
+#endif
+
+void DrawChar(unsigned char c)
+{
+    unsigned char c_off = c - ' '; /* calulate down to array base */
+    if (c_off > 96)
+        return;          /* wasn't an ASCII character or block */
+#ifdef GDP_COLOR
+    DrawSymbol(c, 6);    // char width + 1
+#else
+    DrawGlyph(charset[c_off], 6);  // char width + 1
+#endif
 }
 
 void DrawBlock()
 {
-    /* draws a char at the current position of the pen */
-    int realX = g_gdp.regs.penX; /* x coordinate is running exactly as it's on the PC */
-    int realY = 255 - g_gdp.regs.penY; /* PC has y-coordinate 0 in the upper left corner, NKC has it in the lower left */
-    int x, y;               /* loop variables */
-    int xSize = 0;
-    int ySize = 0;
-
-    if (g_gdp.regs.ctrl1 & 1) /* is Pen down? else just calculate new coordinates */
-    {
-        if (SDL_MUSTLOCK(g_gdp.pages[g_gdp.actualWritePage]))
-        {
-            if (SDL_LockSurface(g_gdp.pages[g_gdp.actualWritePage]) < 0)
-            {
-                return;
-            }
-        }
-        /* is pen in writing or deleting mode? */
-        SDL_Color pen;
-        if (g_gdp.regs.ctrl1 & 2)
-            pen = fg;
-        else
-            pen = bg;
-        /* calculate sizing in X and Y directions */
-        xSize = (g_gdp.regs.csize & 0xF0) >> 4;
-        ySize = (g_gdp.regs.csize & 0x0F);
-        if (xSize == 0)
-            xSize = 16;
-        if (ySize == 0)
-            ySize = 16;
-
-        for (x = 0; x < 4; x++)
-        {
-            for (y = 0; y < 4; y++)
-            {
-                int x1 = 0;
-                int y1 = 0;
-                // draw pixel block, depending on magnification
-                for (x1 = 0; x1 < xSize; x1++)
-                {
-                    for (y1 = 0; y1 < ySize; y1++)
-                    {
-                        if (g_gdp.regs.ctrl2 & 8)
-                            DrawPixel(g_gdp.pages[g_gdp.actualWritePage], realX - y * ySize - y1, realY - x * xSize - x1, pen.r, pen.g, pen.b);
-                        else
-                            DrawPixel(g_gdp.pages[g_gdp.actualWritePage], realX + x * xSize + x1, realY - y * ySize - y1, pen.r, pen.g, pen.b);
-                    }
-                }
-                if (g_gdp.regs.ctrl2 & 4)
-                {
-                    if (g_gdp.regs.ctrl2 & 8)
-                        realY--;
-                    else
-                        realX++;
-                }
-            }
-            if (g_gdp.regs.ctrl2 & 4) // tilted
-            {
-                if (g_gdp.regs.ctrl2 & 8)
-                    realY += 8;
-                else
-                    realX -= 8;
-            }
-        }
-
-        if (SDL_MUSTLOCK(g_gdp.pages[g_gdp.actualWritePage]))
-        {
-            SDL_UnlockSurface(g_gdp.pages[g_gdp.actualWritePage]);
-        }
-    }
-    // Now correct penX and penY
-    g_gdp.regs.penX += 4 * xSize; // char width + 1
+#ifdef GDP_COLOR
+    DrawSymbol(0x81, 4); /* the 4x4 block is symbol 0x81 of the character RAM */
+#else
+    DrawGlyph(block4x4, 4);
+#endif
 }
+
+#ifdef GDP_COLOR
+/* GDP register 14: write to the user character set at X, then X (bits 8..0) + 1 */
+void gdp64_p7E_out(BYTE b)
+{
+    const int x = g_gdp.regs.penX;
+    g_font[GDP_FONT_PAGE_SIZE + (x & (GDP_FONT_PAGE_SIZE - 1))] = b;
+    g_gdp.regs.penX = (short)((x & ~(GDP_FONT_PAGE_SIZE - 1)) | ((x + 1) & (GDP_FONT_PAGE_SIZE - 1)));
+}
+#endif
 
 /*
  Draws a horizontal Line from x1,y to x2,y
@@ -357,39 +248,18 @@ void DrawHLine(int x1, int y, int x2)
     WORD bit = 0x8000;   /* bit mask for line style */
     if (g_gdp.regs.ctrl1 & 1) /* is pen up? */
     {
-        if (SDL_MUSTLOCK(g_gdp.pages[g_gdp.actualWritePage]))
-        {
-            if (SDL_LockSurface(g_gdp.pages[g_gdp.actualWritePage]) < 0)
-            {
-                return;
-            }
-        }
         /* is pen in writing or deleting mode? */
-        SDL_Color pen;
-        SDL_Color inv;
-        if (g_gdp.regs.ctrl1 & 2)
-        {
-            pen = fg;
-            inv = bg;
-        }
-        else
-        {
-            pen = bg;
-            inv = fg;
-        }
+        const bool pen = (g_gdp.regs.ctrl1 & 2) != 0;
+        const bool inv = !pen;
         for (; x1 <= x2; x1++)
         {
             if (style & bit)
-                DrawPixel(g_gdp.pages[g_gdp.actualWritePage], x1, y, pen.r, pen.g, pen.b);
+                DrawPixel(x1, y, pen);
             else
-                DrawPixel(g_gdp.pages[g_gdp.actualWritePage], x1, y, inv.r, inv.g, inv.b);
+                DrawGap(x1, y, inv);
             bit = (bit >> 1);
             if (bit == 0)
                 bit = 0x8000;
-        }
-        if (SDL_MUSTLOCK(g_gdp.pages[g_gdp.actualWritePage]))
-        {
-            SDL_UnlockSurface(g_gdp.pages[g_gdp.actualWritePage]);
         }
     }
 }
@@ -412,39 +282,18 @@ void DrawVLine(int x, int y1, int y2)
     WORD bit = 0x8000;   /* bit mask for line style */
     if (g_gdp.regs.ctrl1 & 1) /* is pen up? */
     {
-        if (SDL_MUSTLOCK(g_gdp.pages[g_gdp.actualWritePage]))
-        {
-            if (SDL_LockSurface(g_gdp.pages[g_gdp.actualWritePage]) < 0)
-            {
-                return;
-            }
-        }
         /* is pen in writing or deleting mode? */
-        SDL_Color pen;
-        SDL_Color inv;
-        if (g_gdp.regs.ctrl1 & 2)
-        {
-            pen = fg;
-            inv = bg;
-        }
-        else
-        {
-            pen = bg;
-            inv = fg;
-        }
+        const bool pen = (g_gdp.regs.ctrl1 & 2) != 0;
+        const bool inv = !pen;
         for (; y1 <= y2; y1++)
         {
             if (style & bit)
-                DrawPixel(g_gdp.pages[g_gdp.actualWritePage], x, y1, pen.r, pen.g, pen.b);
+                DrawPixel(x, y1, pen);
             else
-                DrawPixel(g_gdp.pages[g_gdp.actualWritePage], x, y1, inv.r, inv.g, inv.b);
+                DrawGap(x, y1, inv);
             bit = (bit >> 1);
             if (bit == 0)
                 bit = 0x8000;
-        }
-        if (SDL_MUSTLOCK(g_gdp.pages[g_gdp.actualWritePage]))
-        {
-            SDL_UnlockSurface(g_gdp.pages[g_gdp.actualWritePage]);
         }
     }
 }
@@ -474,26 +323,9 @@ void DrawLine(int x1, int y1, int x2, int y2)
     WORD bit = 0x8000;   /* bit mask for line style */
     if (g_gdp.regs.ctrl1 & 1) /* is pen up? */
     {
-        if (SDL_MUSTLOCK(g_gdp.pages[g_gdp.actualWritePage]))
-        {
-            if (SDL_LockSurface(g_gdp.pages[g_gdp.actualWritePage]) < 0)
-            {
-                return;
-            }
-        }
         /* is pen in writing or deleting mode? */
-        SDL_Color pen;
-        SDL_Color inv;
-        if (g_gdp.regs.ctrl1 & 2)
-        {
-            pen = fg;
-            inv = bg;
-        }
-        else
-        {
-            pen = bg;
-            inv = fg;
-        }
+        const bool pen = (g_gdp.regs.ctrl1 & 2) != 0;
+        const bool inv = !pen;
         /* now start bresenham */
         int dx = abs(x2 - x1);
         int dy = abs(y2 - y1);
@@ -509,9 +341,9 @@ void DrawLine(int x1, int y1, int x2, int y2)
             int y = y1;
 
             if (style & bit)
-                DrawPixel(g_gdp.pages[g_gdp.actualWritePage], x, y, pen.r, pen.g, pen.b);
+                DrawPixel(x, y, pen);
             else
-                DrawPixel(g_gdp.pages[g_gdp.actualWritePage], x, y, inv.r, inv.g, inv.b);
+                DrawGap(x, y, inv);
             bit = (bit >> 1);
             if (bit == 0)
                 bit = 0x8000;
@@ -530,9 +362,9 @@ void DrawLine(int x1, int y1, int x2, int y2)
                 }
 
                 if (style & bit)
-                    DrawPixel(g_gdp.pages[g_gdp.actualWritePage], x, y, pen.r, pen.g, pen.b);
+                    DrawPixel(x, y, pen);
                 else
-                    DrawPixel(g_gdp.pages[g_gdp.actualWritePage], x, y, inv.r, inv.g, inv.b);
+                    DrawGap(x, y, inv);
                 bit = (bit >> 1);
                 if (bit == 0)
                     bit = 0x8000;
@@ -548,9 +380,9 @@ void DrawLine(int x1, int y1, int x2, int y2)
             int y = y1;
 
             if (style & bit)
-                DrawPixel(g_gdp.pages[g_gdp.actualWritePage], x, y, pen.r, pen.g, pen.b);
+                DrawPixel(x, y, pen);
             else
-                DrawPixel(g_gdp.pages[g_gdp.actualWritePage], x, y, inv.r, inv.g, inv.b);
+                DrawGap(x, y, inv);
             bit = (bit >> 1);
             if (bit == 0)
                 bit = 0x8000;
@@ -569,31 +401,29 @@ void DrawLine(int x1, int y1, int x2, int y2)
                 }
 
                 if (style & bit)
-                    DrawPixel(g_gdp.pages[g_gdp.actualWritePage], x, y, pen.r, pen.g, pen.b);
+                    DrawPixel(x, y, pen);
                 else
-                    DrawPixel(g_gdp.pages[g_gdp.actualWritePage], x, y, inv.r, inv.g, inv.b);
+                    DrawGap(x, y, inv);
                 bit = (bit >> 1);
                 if (bit == 0)
                     bit = 0x8000;
             }
-        }
-        if (SDL_MUSTLOCK(g_gdp.pages[g_gdp.actualWritePage]))
-        {
-            SDL_UnlockSurface(g_gdp.pages[g_gdp.actualWritePage]);
         }
     }
 }
 
 void clearScreen()
 {
-    /* fills the SDL surface with the background color */
-    SDL_FillRect(g_gdp.pages[g_gdp.actualWritePage], NULL, SDL_MapRGB(g_gdp.pages[g_gdp.actualWritePage]->format, bg.r, bg.g, bg.b));
+    /* fills the write page with the background color */
+    memset(g_gdp.vram[g_gdp.actualWritePage], pixBg(), GDP_X_RES * GDP_Y_RES);
+    g_gdp.contentChanged = 1;
 }
 
 void fillScreen()
 {
-    /* fills the SDL surface with the background color */
-    SDL_FillRect(g_gdp.pages[g_gdp.actualWritePage], NULL, SDL_MapRGB(g_gdp.pages[g_gdp.actualWritePage]->format, fg.r, fg.g, fg.b));
+    /* fills the write page with the foreground color */
+    memset(g_gdp.vram[g_gdp.actualWritePage], pixFg(), GDP_X_RES * GDP_Y_RES);
+    g_gdp.contentChanged = 1;
 }
 
 /*
@@ -1165,18 +995,20 @@ int gdp64_init()
         exit(1);
     }
 
-    /* create the four pages of the EF9366  plus on GUI page */
-    for (int i = 0; i < 5; i++)
+    /* The pages live in g_gdp.vram; the displayed page is converted into this texture */
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
+    g_gdp.texture = SDL_CreateTexture(g_gdp.renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+                                      GDP_X_RES, GDP_Y_RES);
+    if (g_gdp.texture == NULL)
     {
-//        g_gdp.pages[i] = SDL_CreateRGBSurface(SDL_SWSURFACE, 512 * g_gdp.xmag, 256 * g_gdp.ymag, 32, 0, 0, 0, 0);
-        g_gdp.pages[i] = SDL_CreateRGBSurface(SDL_SWSURFACE, 512 * g_gdp.xmag, 256 * g_gdp.ymag, 32, 0, 0, 0, 0);
-        if (g_gdp.pages[i] == NULL)
-        {
-            log_error("Cant't create page %d for EF9366. SDL-Error:%s\n", i, SDL_GetError());
-            exit(2);
-        }
+        log_error("Can't create texture for EF9366. SDL-Error:%s\n", SDL_GetError());
+        exit(2);
     }
 
+#ifdef GDP_COLOR
+    gdp_color_init();
+    memcpy(g_font, gdp_font_fpga_init, sizeof(g_font));
+#endif
     return SDL_GetWindowID(g_gdp.window);
 }
 
@@ -1196,12 +1028,71 @@ void gdp64_reset()
     g_gdp.actualReadPage = 0;       /* which page is shown at the moment? */
     g_gdp.contentChanged = 0;       /* something new written? */
     g_gdp.isGuiScreen = false;
+#ifdef GDP_COLOR
+    gdp_color_reset();
+#endif
     clearScreen();
 }
 
 void gdp64_clear_screen()
 {
     clearScreen();
+}
+
+/*
+ Converts a page into a 512x256 ARGB8888 image (top line first).
+ Hardscroll: the display is shifted by (scroll & 0xFE) lines, wrapping at 256 lines.
+ Color build: 4bpp, the upper nibble of a pixel is the CLUT index (the 8bpp mode
+ is not supported yet). The GUI page is always shown in the monochrome colors.
+ */
+void gdp64_render(int page, BYTE scroll, Uint32 *argb)
+{
+    const unsigned int shift = scroll & 0xFE;
+    const Uint32 fgArgb = 0xFF000000 | (fg.r << 16) | (fg.g << 8) | fg.b;
+    const Uint32 bgArgb = 0xFF000000 | (bg.r << 16) | (bg.g << 8) | bg.b;
+#ifdef GDP_COLOR
+    if (page != GDP_GUI_PAGE)
+    {
+        Uint32 palette[16];
+        for (int i = 0; i < 16; i++)
+            palette[i] = 0xFF000000 | gdp_color_rgb((uint8_t)i);
+        for (unsigned int r = 0; r < GDP_Y_RES; r++)
+        {
+            const unsigned int y = (GDP_Y_RES - 1 - r + shift) & (GDP_Y_RES - 1);
+            const BYTE *src = &g_gdp.vram[page][y * GDP_X_RES];
+            Uint32 *dst = &argb[r * GDP_X_RES];
+            for (unsigned int x = 0; x < GDP_X_RES; x++)
+                dst[x] = palette[src[x] >> 4];
+        }
+        return;
+    }
+#endif
+
+    for (unsigned int r = 0; r < GDP_Y_RES; r++)
+    {
+        const unsigned int y = (GDP_Y_RES - 1 - r + shift) & (GDP_Y_RES - 1);
+        const BYTE *src = &g_gdp.vram[page][y * GDP_X_RES];
+        Uint32 *dst = &argb[r * GDP_X_RES];
+        for (unsigned int x = 0; x < GDP_X_RES; x++)
+            dst[x] = src[x] ? fgArgb : bgArgb;
+    }
+}
+
+/*
+ CPU access to the video RAM (68000 SoC window): offset = page * 0x40000 + y * 512 + x,
+ i.e. the 4 pages of 256 KB in a row like the kernel addresses of the FPGA.
+ */
+BYTE gdp64_vram_read(unsigned int offset)
+{
+    return g_gdp.vram[(offset >> 18) & 3][offset & (GDP_VRAM_SIZE - 1)];
+}
+
+void gdp64_vram_write(unsigned int offset, BYTE value)
+{
+    const int page = (offset >> 18) & 3;
+    g_gdp.vram[page][offset & (GDP_VRAM_SIZE - 1)] = value;
+    if (page == g_gdp.actualReadPage)
+        g_gdp.contentChanged = 1;
 }
 
 void gdp64_set_vsync(BYTE vs)
@@ -1211,33 +1102,25 @@ void gdp64_set_vsync(BYTE vs)
         if( g_gdp.isGuiScreen )
             gdp64_gui_blink_cursor();
         g_gdp.regs.status = (g_gdp.regs.status | 2);
-        /* now blit actual readed page if something has changed */
+#ifdef GDP_COLOR
+        /* CLUT or color mode changed */
+        if (g_gdpColor.changed)
+        {
+            g_gdpColor.changed = false;
+            g_gdp.contentChanged = 1;
+        }
+#endif
+        /* now show actual read page if something has changed */
         if (g_gdp.contentChanged == 1)
         {
-            // Scroll Screen by g_gdp.regs.scroll pixels down
-            const unsigned int scroll_value = (unsigned int)(g_gdp.regs.scroll & 0xFE);
-            if (scroll_value!=0){
-                // Window is 256*3 = 768 in height, y-coordinates are mirrores (0,0 is top-left)
-               {
-                    // 1. Scroll upper part (scroll...top) down to 0
-                    const SDL_Rect src = {.x=0,.y=0,.w=512 * g_gdp.xmag, .h=(256 - scroll_value) * g_gdp.ymag};
-                    SDL_Rect dest      = {.x=0,.y=(scroll_value) * g_gdp.ymag,.w=512 * g_gdp.xmag, .h=(256 - scroll_value) * g_gdp.ymag};
-                    SDL_BlitSurface(g_gdp.pages[g_gdp.actualReadPage], &src, SDL_GetWindowSurface(g_gdp.window), &dest);
-                    //printf("Scroll: %u %u\r\n",scroll_value,g_gdp.ymag);
-                    //printf("rect1: y:%u, h:%u -> y:%u, h:%u\r\n",src.y, src.h, dest.y, dest.h);
-                    //fflush(stdout);
-                }
-                {
-                    // 2. Scroll lower part (0...scroll) up to top
-                    const SDL_Rect src = {.x=0,.y=(256 - scroll_value) * g_gdp.ymag,.w=512 * g_gdp.xmag, .h=scroll_value * g_gdp.ymag};
-                    SDL_Rect dest      = {.x=0,.y=0,.w=512 * g_gdp.xmag, .h=scroll_value * g_gdp.ymag};
-                    SDL_BlitSurface(g_gdp.pages[g_gdp.actualReadPage], &src, SDL_GetWindowSurface(g_gdp.window), &dest);
-                    //printf("rect2: y:%u, h:%u -> y:%u, h:%u\r\n",src.y, src.h, dest.y, dest.h);
-                    //fflush(stdout);
-                }
-            }else{
-                SDL_BlitSurface(g_gdp.pages[g_gdp.actualReadPage], NULL, SDL_GetWindowSurface(g_gdp.window), NULL);
-            }
+            static Uint32 frame[GDP_X_RES * GDP_Y_RES];
+            /* the emulator GUI page is never scrolled */
+            const BYTE scroll = (g_gdp.actualReadPage == GDP_GUI_PAGE) ? 0 : g_gdp.regs.scroll;
+            gdp64_render(g_gdp.actualReadPage, scroll, frame);
+            SDL_UpdateTexture(g_gdp.texture, NULL, frame, GDP_X_RES * sizeof(Uint32));
+            const SDL_Rect dest = {.x = 0, .y = 0, .w = GDP_X_RES * g_gdp.xmag, .h = GDP_Y_RES * g_gdp.ymag};
+            SDL_RenderClear(g_gdp.renderer);
+            SDL_RenderCopy(g_gdp.renderer, g_gdp.texture, NULL, &dest);
             SDL_RenderPresent(g_gdp.renderer);
             g_gdp.contentChanged = 0;
         }
@@ -1262,7 +1145,7 @@ void gdp64_event(SDL_Event *event)
     {
         /* first evaluate simulation keys */
 
-        if (event->key.keysym.sym == SDLK_F1)
+        if ((event->key.keysym.mod & KMOD_ALT) && event->key.keysym.sym == SDLK_F1)
         {
             Uint32 FullscreenFlag = SDL_WINDOW_FULLSCREEN;
             bool IsFullscreen = SDL_GetWindowFlags(g_gdp.window) & FullscreenFlag;

@@ -1,0 +1,26 @@
+---
+# Configuration file for the NKC 68K Simulator: 68000 with 16 bit IO bus (like the Tang Nano FPGA)
+# Memory map: RAM 0x000000-0x1CFFFF, GP ROM 0x1D0000, GP RAM 0x1E0000, IO 0xFFFE00 + 2 * port
+- CPUType: 68000            # 68008 (8 bit IO bus) or 68000 (16 bit IO bus)
+- CPUSpeed: 8               # CPU speed in MHz
+- NumWaitStates: 3          # Number of wait states for memory access
+- GDP64XMag: 2              # Magnification factor for the GDP64 display in X direction
+- GDP64YMag: 3              # Magnification factor for the GDP64 display in Y direction
+- KeyDILSwitches: 0x4C      # DIL switches for the Key card used for boot configuration
+- RamSize: 1856            # RAM in KB from address 0 (68000: max. 1856 = up to the GP ROM at 0x1D0000)
+- MouseSpeed: 100           # mouse sensitivity in percent (100: NKC pointer follows the host pointer 1:1)
+- MouseCapture: 1            # 1: capture the mouse in the GDP window (F12 releases), 0: off
+- SoundDriver:
+- CasFile: ./resources/cassettes/quadrat.cas
+- ListFile: ./list.lst
+- PromFile: ./resources/roms/prom.bin
+- JoystickA:
+- JoystickB:
+- GPRom68000: ./resources/roms/GP710-00.ROM   # reset vector must point to the ROM address 0x1Dxxxx
+- DriveA: ./resources/disks/jadossys.raw
+- DriveB: ./resources/disks/floppy.img
+- DriveC:
+- DriveD:
+- SDCard0: ./resources/disks/sdcard_66MB.img                   # SD card image at the SPI interface (GP: needs KeyDILSwitches bit 6)
+- SDCard1:
+...

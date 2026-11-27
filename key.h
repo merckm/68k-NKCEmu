@@ -55,6 +55,7 @@ extern "C"
     void key_p69_out(BYTE data);
     void key_reset();
     void key_event(SDL_Event *event);
+    int key_decode(SDL_Scancode sc, Uint16 mod, BYTE codes[2]);
 
 #ifdef __cplusplus
 }

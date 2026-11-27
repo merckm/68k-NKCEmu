@@ -365,42 +365,47 @@ void sound_reset(const char *soundDriver)
        (will start calling the callback but be mute as the registers have not been loaded)
      */
 
-    const int numAudioDevices = SDL_GetNumAudioDevices(0);
-    if (numAudioDevices == 0)
-    {
-        log_info("No Audio-Devices found");
-    }
-
     int selectedDevice = -1;
     if(g_sound.devices != NULL)
          nkc_arr_free(g_sound.devices);
     g_sound.devices =  nkc_arr_new();
-    const char *nameAudioDevice;
-    if (numAudioDevices >= 1)
-    {
-        for( int i = 0; i < numAudioDevices; i++ )
-        {
-            nameAudioDevice = SDL_GetAudioDeviceName(i, 0);
-            if( soundDriver != NULL)
-            {
-                if( strncmp(nameAudioDevice,soundDriver,strlen(soundDriver)) == 0)
-                    selectedDevice = i;
-            }
-            nkc_arr_appendString(g_sound.devices,nameAudioDevice);
-        }
-        if( selectedDevice == -1 && soundDriver != NULL)
-        {
-            log_warn("No device with name %s found", soundDriver);
-            return;
-        }
 
-        nameAudioDevice =  SDL_GetAudioDeviceName(selectedDevice, 0),
-        log_info("Using audio devices %s", nameAudioDevice);
+    // Hosts without sound card: keep emulating the AY registers, but without audio output
+    if (SDL_WasInit(SDL_INIT_AUDIO) == 0)
+    {
+        log_warn("SDL audio subsystem not available, sound output disabled");
+        return;
     }
+    const int numAudioDevices = SDL_GetNumAudioDevices(0);
+    if (numAudioDevices <= 0)
+    {
+        log_warn("No Audio-Devices found, sound output disabled");
+        return;
+    }
+
+    const char *nameAudioDevice = NULL;
+    for( int i = 0; i < numAudioDevices; i++ )
+    {
+        nameAudioDevice = SDL_GetAudioDeviceName(i, 0);
+        if( soundDriver != NULL)
+        {
+            if( strncmp(nameAudioDevice,soundDriver,strlen(soundDriver)) == 0)
+                selectedDevice = i;
+        }
+        nkc_arr_appendString(g_sound.devices,nameAudioDevice);
+    }
+    if( selectedDevice == -1 && soundDriver != NULL)
+    {
+        log_warn("No device with name %s found", soundDriver);
+        return;
+    }
+
+    nameAudioDevice = SDL_GetAudioDeviceName(selectedDevice, 0);
+    log_info("Using audio devices %s", nameAudioDevice != NULL ? nameAudioDevice : "(default)");
     if ((g_sound.audioDev = SDL_OpenAudioDevice(nameAudioDevice, 0, &format, &obtained, 0)) == 0)
     {
-        log_error("Audio-device could not be opened: %s", SDL_GetError());
-        exit(1);
+        log_warn("Audio-device could not be opened: %s, sound output disabled", SDL_GetError());
+        return;
     }
 
     SDL_PauseAudioDevice(g_sound.audioDev, 0);

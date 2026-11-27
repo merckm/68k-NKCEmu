@@ -182,19 +182,33 @@ int getRomIndex(long addr)
         index = 35;
         break;
     }
+    /* other addresses (e.g. 68000 ROMs above 1 MB): free slots, start != 0 marks a used slot */
+    if (index < 0 && addr > 0 && addr < 0x1000000)
+    {
+        for (int i = MAX_FIXED_ROMS; i < MAX_ROMS; i++)
+            if (g_config.roms[i].start == (unsigned long)addr)
+                return i;
+        for (int i = MAX_FIXED_ROMS; i < MAX_ROMS; i++)
+            if (g_config.roms[i].start == 0)
+            {
+                g_config.roms[i].start = addr;
+                return i;
+            }
+    }
     return index;
 }
 
 long getRomAddress(const char *key)
 {
     long addr = -1L;
-    char hexAddress[6];
+    char hexAddress[7];
     char *endptr;
 
-    if (strlen(key) == 13)
+    const size_t digits = strlen(key) - 8;
+    if (digits == 5 || digits == 6)
     {
-        strncpy(hexAddress, key + 8, 5);
-        hexAddress[5] = '\0';
+        strncpy(hexAddress, key + 8, digits);
+        hexAddress[digits] = '\0';
         addr = strtol(hexAddress, &endptr, 16);
         if (*endptr != '\0') /* Some error occured converting the string */
             addr = -1L;
@@ -204,6 +218,8 @@ long getRomAddress(const char *key)
 
 int getKeyType(const char *key)
 {
+    if (strcmp(key, "CPUType") == 0)
+        return CPU_TYPE;
     if (strcmp(key, "CPUSpeed") == 0)
         return CPU_SPEED_MHZ;
     if (strcmp(key, "NumWaitStates") == 0)
@@ -220,6 +236,16 @@ int getKeyType(const char *key)
         return COL256_RAM;
     if (strcmp(key, "KeyDILSwitches") == 0)
         return KEY_DIL_SWITCHES;
+    if (strcmp(key, "MouseSpeed") == 0)
+        return MOUSE_SPEED;
+    if (strcmp(key, "MouseCapture") == 0)
+        return MOUSE_CAPTURE;
+    if (strcmp(key, "RamSize") == 0)
+        return RAM_SIZE;
+    if (strcmp(key, "SDCard0") == 0)
+        return SD_CARD_0;
+    if (strcmp(key, "SDCard1") == 0)
+        return SD_CARD_1;
     if (strcmp(key, "SoundDriver") == 0)
         return SOUND_DRIVER;
     if (strcmp(key, "CasFile") == 0)
@@ -234,6 +260,8 @@ int getKeyType(const char *key)
         return JOYSTICK_B;
     if (strcmp(key, "BankBootRom") == 0)
         return BANKBOOT_ROM;
+    if (strcmp(key, "GPRom68000") == 0)
+        return GP_ROM_68000;
     if (strncmp(key, "RomPath_", 8) == 0)
     {
         g_romAddr = getRomAddress(key);
@@ -273,6 +301,10 @@ void readConfig(const char *config_file)
     int state = 0;
 
     g_config.simSpeed = 0;          // Default to run in Turbo mode
+    g_config.cpuType = 68008;       // CPU type of the NKC: 68008 or 68000
+    g_config.mouseSpeed = 100;      // Mouse sensitivity in percent, 100: 1 count per GDP pixel
+    g_config.ramSize = 0;           // RAM size in KB, 0: default of the CPU type
+    g_config.mouseCapture = 1;      // Capture the mouse in the GDP window (if pointer warping works)
     g_config.cpuSpeed = 8;          // Simulated CPU Speed in MHz
     g_config.setINT = 0;            // Default to not to connect the vertical blank signal with the INT line
     g_config.setNMI = 1;            // Default to connect the INT and NMI lines together to generate a level 7 interrupt
@@ -318,6 +350,9 @@ void readConfig(const char *config_file)
             {
                 switch (type)
                 {
+                case CPU_TYPE:
+                    g_config.cpuType = strtol(tk, NULL, 0);
+                    break;
                 case CPU_SPEED_MHZ:
                     g_config.cpuSpeed = strtol(tk, NULL, 0);
                     break;
@@ -338,6 +373,15 @@ void readConfig(const char *config_file)
                     break;
                 case COL256_Y_MAG:
                     g_config.col256YMag = strtol(tk, NULL, 0);
+                    break;
+                case RAM_SIZE:
+                    g_config.ramSize = strtol(tk, NULL, 0);
+                    break;
+                case MOUSE_CAPTURE:
+                    g_config.mouseCapture = strtol(tk, NULL, 0);
+                    break;
+                case MOUSE_SPEED:
+                    g_config.mouseSpeed = strtol(tk, NULL, 0);
                     break;
                 case KEY_DIL_SWITCHES:
                     g_config.keyDILSwitches = strtol(tk, NULL, 0);
@@ -363,6 +407,9 @@ void readConfig(const char *config_file)
                 case BANKBOOT_ROM:
                     g_config.bankBootRom = strdup(tk);
                     break;
+                case GP_ROM_68000:
+                    g_config.gpRom68000 = strdup(tk);
+                    break;
                 case ROM_PATH:
                     romIndex = getRomIndex(g_romAddr);
                     if (romIndex >= 0 && romIndex < MAX_ROMS)
@@ -384,6 +431,12 @@ void readConfig(const char *config_file)
                     break;
                 case DISK_C:
                     g_config.diskC = strdup(tk);
+                    break;
+                case SD_CARD_0:
+                    g_config.sdCard0 = strdup(tk);
+                    break;
+                case SD_CARD_1:
+                    g_config.sdCard1 = strdup(tk);
                     break;
                 case DISK_D:
                     g_config.diskD = strdup(tk);
@@ -437,6 +490,8 @@ void saveConfig(const char *config_file)
         logEmitterError(&emitter, &event);
 
     // Write Config elements
+    sprintf(value,"%u", g_config.cpuType);
+    emitConfigEntry(&emitter, "CPUType",value);
     sprintf(value,"%u", g_config.cpuSpeed);
     emitConfigEntry(&emitter, "CPUSpeed",value);
     sprintf(value,"%u", g_config.numWaitStates);
@@ -453,6 +508,12 @@ void saveConfig(const char *config_file)
     emitConfigEntry(&emitter, "Col256RAM",value);
     sprintf(value,"0x%02X", g_config.keyDILSwitches);
     emitConfigEntry(&emitter, "KeyDILSwitches",value);
+    sprintf(value,"%d", g_config.ramSize);
+    emitConfigEntry(&emitter, "RamSize",value);
+    sprintf(value,"%d", g_config.mouseCapture);
+    emitConfigEntry(&emitter, "MouseCapture",value);
+    sprintf(value,"%d", g_config.mouseSpeed);
+    emitConfigEntry(&emitter, "MouseSpeed",value);
 
     emitConfigEntry(&emitter, "SoundDriver", g_config.soundDriver);
     emitConfigEntry(&emitter, "CasFile", g_config.casFile);
@@ -461,6 +522,7 @@ void saveConfig(const char *config_file)
     emitConfigEntry(&emitter, "JoystickA", g_config.joystickA);
     emitConfigEntry(&emitter, "JoystickB", g_config.joystickB);
     emitConfigEntry(&emitter, "BankBootRom", g_config.bankBootRom);
+    emitConfigEntry(&emitter, "GPRom68000", g_config.gpRom68000);
 
     int i = 0;
     for (int address = 0xA0000; address < 0xE8000; address += 0x2000) {
@@ -474,12 +536,24 @@ void saveConfig(const char *config_file)
         emitConfigEntry(&emitter, token,value);
         i++;
     }
+    for (i = MAX_FIXED_ROMS; i < MAX_ROMS; i++)
+    {
+        if (g_config.roms[i].start == 0)
+            continue;
+        sprintf(token,"RomPath_%06lX", g_config.roms[i].start);
+        emitConfigEntry(&emitter, token, g_config.roms[i].path);
+        sprintf(token,"RomSize_%06lX", g_config.roms[i].start);
+        sprintf(value,"%lu", g_config.roms[i].size);
+        emitConfigEntry(&emitter, token,value);
+    }
 
     // Write Floppy Drives
     emitConfigEntry(&emitter, "DriveA", g_config.diskA);
     emitConfigEntry(&emitter, "DriveB", g_config.diskB);
     emitConfigEntry(&emitter, "DriveC", g_config.diskC);
     emitConfigEntry(&emitter, "DriveD", g_config.diskD);
+    emitConfigEntry(&emitter, "SDCard0", g_config.sdCard0);
+    emitConfigEntry(&emitter, "SDCard1", g_config.sdCard1);
 
     // End document
     yaml_sequence_end_event_initialize(&event);

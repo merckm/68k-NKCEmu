@@ -8,6 +8,9 @@
 - Col256YMag: 2             # Magnification factor for the Col256 display in Y direction
 - Col256RAM: 0x000EC000     # Start address of the Col256 RAM
 - KeyDILSwitches: 0x05      # DIL switches for the Key card used for boot configuration
+- RamSize: 512             # RAM in KB from address 0 (68008: max. up to the first ROM, e.g. 640)
+- MouseSpeed: 100           # mouse sensitivity in percent (100: NKC pointer follows the host pointer 1:1)
+- MouseCapture: 1            # 1: capture the mouse in the GDP window (F12 releases), 0: off
 - SoundDriver: 
 - CasFile: ./resources/cassettes/quadrat.cas
 - ListFile: ./list.lst
@@ -93,4 +96,6 @@
 - DriveB: ./resources/disks/NKC2CPM68K.img
 - DriveC:
 - DriveD:
-... 
+- SDCard0:                   # SD card image at the SPI interface (GP: needs KeyDILSwitches bit 6)
+- SDCard1:
+...

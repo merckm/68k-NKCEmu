@@ -33,6 +33,7 @@
 #define COL256_Y_MAG 6
 #define COL256_RAM 7
 #define KEY_DIL_SWITCHES 8
+#define CPU_TYPE 9
 
 #define SOUND_DRIVER 11
 #define CAS_FILE 12
@@ -47,8 +48,15 @@
 #define DISK_B 21
 #define DISK_C 22
 #define DISK_D 23
+#define GP_ROM_68000 24
+#define MOUSE_SPEED 25
+#define MOUSE_CAPTURE 26
+#define RAM_SIZE 27
+#define SD_CARD_0 28
+#define SD_CARD_1 29
 #define CONFIG_UNKNOWN 1000
-#define MAX_ROMS 36
+#define MAX_FIXED_ROMS 36   /* RomPath_A0000..RomPath_E6000 (68008 ROM slots) */
+#define MAX_ROMS 44         /* + 8 slots with a free address: RomPath_XXXXXX / RomSize_XXXXXX */
 
 typedef struct {
     char * path;
@@ -59,6 +67,7 @@ typedef struct {
 
 typedef struct {
 	int simSpeed;
+	int cpuType;            /* 68008 (8 bit IO bus) or 68000 (16 bit IO bus) */
 	int cpuSpeed;
 	int numWaitStates;
 	int setINT;
@@ -69,6 +78,9 @@ typedef struct {
 	int col256YMag;
 	int col256RAMAddr;
 	int keyDILSwitches;
+	int ramSize;              /* RAM size in KB from address 0, 0: default (68008 512, 68000 1856) */
+	int mouseCapture;         /* 1: capture the mouse when it enters the GDP window */
+	int mouseSpeed;           /* mouse sensitivity in percent (100 = default: 1 count per GDP pixel) */
 	char * soundDriver;
 	char * casFile;
 	char * listFile;
@@ -76,11 +88,14 @@ typedef struct {
 	char * joystickA;
 	char * joystickB;
 	char * bankBootRom;
+	char * gpRom68000;       /* 68000: GP ROM, loaded to 0x1D0000 */
 	rom roms[MAX_ROMS];
 	char * diskA;
 	char * diskB;
 	char * diskC;
 	char * diskD;
+	char * sdCard0;          /* SD card images at the SPI interface (raw, multiple of 512 KB) */
+	char * sdCard1;
 } config;
 
 #ifdef __cplusplus

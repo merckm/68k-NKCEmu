@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Convert the bus stimulus of the GDP936X VHDL testbench (gdp_tb.vhd) into a
+simple stimulus file that can be replayed against the emulator's GDP model.
+
+Output format (one access per line, '#' starts a comment):
+    W <addr> <data>    bus write, hex
+    R <addr>           bus read, hex
+    DUMP               reached the requested 'do_dump <= true;'
+
+Only the main stimulus process is evaluated (starting at 'do_dump <= false;').
+Supported statements: write_bus(), read_bus(), wait_ready, line(); everything
+else (waits, signal assignments, asserts) is ignored.
+"""
+import argparse
+import re
+import sys
+
+WRITE_RE = re.compile(r'^write_bus\s*\(\s*X"([0-9A-Fa-f]{2})"\s*,\s*(.+?)\s*\)\s*;$')
+READ_RE = re.compile(r'^read_bus\s*\(\s*X"([0-9A-Fa-f]{2})"\s*,')
+LINE_RE = re.compile(r'^line\s*\(\s*([^)]*)\)\s*;$')
+
+
+def vhdl_div(a, b):
+    """VHDL integer '/' truncates toward zero."""
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b >= 0) else -q
+
+
+def eval_value(expr, lineno):
+    """Evaluate a VHDL data expression: X"..", integer literals and + - * /."""
+    m = re.fullmatch(r'X"([0-9A-Fa-f]+)"', expr)
+    if m:
+        return int(m.group(1), 16)
+    if not re.fullmatch(r'[0-9+\-*/() ]+', expr):
+        raise ValueError(f"line {lineno}: unsupported expression '{expr}'")
+    if '/' in expr:
+        raise ValueError(f"line {lineno}: division in expression '{expr}' not supported")
+    return int(eval(expr))
+
+
+class Emitter:
+    def __init__(self):
+        self.out = []
+
+    def write(self, addr, data, src):
+        if not 0 <= data <= 255:
+            raise ValueError(f"line {src}: data {data} out of range")
+        self.out.append(f"W {addr:02X} {data:02X}  # tb:{src}")
+
+    def read(self, addr, src):
+        self.out.append(f"R {addr:02X}  # tb:{src}")
+
+    def wait_ready(self, src):
+        # The emulator draws instantaneously: one status read is sufficient
+        self.read(0x70, src)
+
+    def line(self, x1, y1, x2, y2, src):
+        """Same algorithm as procedure 'line' in gdp_tb.vhd."""
+        self.write(0x78, vhdl_div(x1, 256), src)
+        self.write(0x79, x1 % 256, src)          # VHDL 'mod' == Python '%'
+        self.write(0x7A, vhdl_div(y1, 256), src)
+        self.write(0x7B, y1 % 256, src)
+        xp, yp = x1, y1
+        sx = 1 if x1 > x2 else 0
+        sy = 1 if y1 > y2 else 0
+        while True:
+            dx = min(abs(x2 - xp), 255)
+            dy = min(abs(y2 - yp), 255)
+            self.write(0x75, dx, src)
+            self.write(0x77, dy, src)
+            self.write(0x70, 17 + sx * 2 + sy * 4, src)
+            self.wait_ready(src)
+            xp = xp - dx if sx else xp + dx
+            yp = yp - dy if sy else yp + dy
+            if xp == x2 and yp == y2:
+                break
+
+
+def convert(lines, dump_no):
+    em = Emitter()
+    started = False
+    dumps = 0
+    for lineno, raw in enumerate(lines, 1):
+        stmt = raw.split('--', 1)[0].strip()
+        if not stmt:
+            continue
+        if not started:
+            started = re.match(r'^do_dump\s*<=\s*false\s*;', stmt) is not None
+            continue
+        if re.match(r'^do_dump\s*<=\s*true\s*;', stmt):
+            dumps += 1
+            if dumps == dump_no:
+                em.out.append(f"DUMP  # tb:{lineno}")
+                return em.out
+            continue
+        m = WRITE_RE.match(stmt)
+        if m:
+            em.write(int(m.group(1), 16), eval_value(m.group(2), lineno), lineno)
+            continue
+        m = READ_RE.match(stmt)
+        if m:
+            em.read(int(m.group(1), 16), lineno)
+            continue
+        if re.match(r'^wait_ready\s*;', stmt):
+            em.wait_ready(lineno)
+            continue
+        m = LINE_RE.match(stmt)
+        if m:
+            args = [eval_value(a.strip(), lineno) for a in m.group(1).split(',')]
+            em.line(*args, lineno)
+            continue
+        if re.match(r'^(write_bus|read_bus|line|wait_ready)\b', stmt):
+            raise ValueError(f"line {lineno}: cannot parse '{stmt}'")
+    if not started:
+        raise ValueError("stimulus start 'do_dump <= false;' not found")
+    raise ValueError(f"do_dump #{dump_no} not found (only {dumps} present)")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('tb', help='VHDL testbench (gdp_tb.vhd)')
+    ap.add_argument('-d', '--dump', type=int, default=1,
+                    help="number of the 'do_dump <= true;' to stop at (default 1)")
+    ap.add_argument('-o', '--output', help='output file (default stdout)')
+    args = ap.parse_args()
+
+    with open(args.tb, encoding='latin-1') as f:
+        lines = f.read().splitlines()
+    try:
+        out = convert(lines, args.dump)
+    except ValueError as e:
+        sys.exit(f"tb2stim: {e}")
+    text = f"# generated by tb2stim.py from gdp_tb.vhd, dump #{args.dump}\n" + "\n".join(out) + "\n"
+    if args.output:
+        with open(args.output, 'w') as f:
+            f.write(text)
+    else:
+        sys.stdout.write(text)
+
+
+if __name__ == '__main__':
+    main()

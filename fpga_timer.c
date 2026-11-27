@@ -24,129 +24,143 @@
  *                                                                                    *
  **************************************************************************************/
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include <termios.h>
-#include <string.h>
-#include "fpga_timer.h"
-#include <stdbool.h>
-#include <SDL_timer.h>
-#include "gdp64.h"
-#include "m68k.h"
+/*
+ Timer of the Tang Nano SoC (Timer.vhd), ports 0xF4..0xF6:
+   0xF4 CTRL: bit 0 RUN, bits 2:1 write mode (00 reload, 01 timer, 10 both),
+              bit 6 TOVF (timer overflow, cleared by writing CTRL), bit 7 IE
+   0xF5 high byte (latched), 0xF6 low byte (writes the 16 bit value / reads the timer)
+ The 16 bit timer counts down with 1 MHz; at 0 TOVF is set and the reload value is loaded,
+ i.e. the period is (reload + 1) us. IRQ (level 5) = TOVF and IE.
 
-#define CTRL_OFS_ADDR  0u   // 0xF8
+ The time base is the real time of the host (in us), so the timer runs at the right speed
+ independent of the speed of the CPU emulation. fpga_timer_update() is called from the CPU
+ loop with the current time; all accesses happen in the CPU thread.
+ If the host stalls, several periods can elapse before the interrupt routine runs. These
+ overflows are kept as pending and TOVF is set again right after it has been cleared, so the
+ number of interrupts matches the real time (the FPGA never loses ticks either).
+ */
+#include <stdio.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include "fpga_timer.h"
+
+#define CTRL_OFS_ADDR  0u   // 0xF4
 #define TRH_OFS_ADDR   1u   // 0xF5
 #define TRL_OFS_ADDR   2u   // 0xF6
 
 // CTRL-Register bitfields
-#define CTRL_RUN_MASK 0x01u
-#define CTRL_WRM_MASK 0x06u
-#define CTRL_WRM_OFS  1u
-#define CTRL_TOVF_MASK 0x40
-#define CTRL_IE_MASK  0x80u
+#define CTRL_RUN_MASK  0x01u
+#define CTRL_WRM_MASK  0x06u
+#define CTRL_WRM_OFS   1u
+#define CTRL_TOVF_MASK 0x40u
+#define CTRL_IE_MASK   0x80u
+#define CTRL_READ_MASK 0xC7u   /* bits 5:3 read as 0 */
 
 static fpga_timer_registers regs = {0};
-static bool timer_initialized=false;
-static SDL_TimerID myTimer={0};
-//static int cnt=0;
-static uint32_t last_tick=0u;
+static BYTE temp = 0;               /* latched high byte */
+static uint64_t last_us = 0;        /* time of the last update */
+static unsigned int pending = 0;    /* overflows not yet signalled by TOVF */
+#define MAX_PENDING 1000u
+static bool time_valid = false;
 
-uint32_t callback(uint32_t interval, void* name) {
-    const uint16_t delta = (regs.reload+500)/1000;
-    /*if(!cnt) {
-        cnt=10;
-        printf("Timer %u!\n", interval);
-    }else{
-        cnt--;
-    }*/
-    m68k_set_irq(M68K_IRQ_5);
-    regs.ctrl |= CTRL_TOVF_MASK;
-    const uint32_t current_tick=SDL_GetTicks();
-    uint32_t new_interval = interval;
-    if(last_tick>0u) {
-        last_tick +=delta;
-        if (last_tick > current_tick) {
-            new_interval = last_tick - current_tick;
-            printf("Correct: %u\n",new_interval);
-        }else{
-            last_tick=current_tick;
-        }
-        //printf("Timer %u %u %u\n", last_tick+delta, current_tick, current_tick-last_tick);
+/* Count down by the time elapsed since the last update */
+static void advance(uint64_t now_us)
+{
+    if (!time_valid || now_us < last_us)
+    {
+        last_us = now_us;
+        time_valid = true;
+        return;
     }
+    uint64_t ticks = now_us - last_us;
+    last_us = now_us;
+    if (!(regs.ctrl & CTRL_RUN_MASK) || ticks == 0)
+        return;
 
-    if ((regs.ctrl & CTRL_RUN_MASK)) {
-        return new_interval;
-    }else{
-        return 0;   // Stop Timer
+    if (ticks <= regs.timer)
+    {
+        regs.timer -= (uint16_t)ticks;
+        return;
     }
+    /* the tick after reaching 0 sets TOVF and loads the reload value */
+    ticks -= (uint64_t)regs.timer + 1;
+    const uint64_t period = (uint64_t)regs.reload + 1;
+    regs.timer = (uint16_t)(regs.reload - (ticks % period));
+    uint64_t overflows = 1 + ticks / period;
+    if (!(regs.ctrl & CTRL_TOVF_MASK))
+    {
+        regs.ctrl |= CTRL_TOVF_MASK;
+        overflows--;
+    }
+    pending = (pending + overflows > MAX_PENDING) ? MAX_PENDING : pending + (unsigned int)overflows;
+}
+
+void fpga_timer_reset(void)
+{
+    regs.ctrl = 0;
+    regs.timer = 0;
+    regs.reload = 0;
+    temp = 0;
+    pending = 0;
+    time_valid = false;
+}
+
+void fpga_timer_update(uint64_t now_us)
+{
+    advance(now_us);
+}
+
+bool fpga_timer_irq(void)
+{
+    return (regs.ctrl & CTRL_TOVF_MASK) && (regs.ctrl & CTRL_IE_MASK);
 }
 
 // Read-access
 BYTE bus_fpga_timer_in(const BYTE ofs)
 {
-    BYTE ret =0u;
-    switch(ofs) {
-        case CTRL_OFS_ADDR:
-            ret = regs.ctrl;
-            //printf("Keys: 0x%X\n",ret);
-            break;
-        case TRH_OFS_ADDR:
-            ret = (regs.timer>>8) & 0xFF;
-            break;
-        case TRL_OFS_ADDR:
-            ret = (regs.timer) & 0xFF;
-            break;
-        default:
-            // Nothing to do
-            break;
+    switch (ofs)
+    {
+    case CTRL_OFS_ADDR:
+        return regs.ctrl & CTRL_READ_MASK;
+    case TRH_OFS_ADDR:
+        return (regs.timer >> 8) & 0xFF;
+    case TRL_OFS_ADDR:
+        return regs.timer & 0xFF;
+    default:
+        return 0;
     }
-    return ret;
 }
 
 // Write Access
 void bus_fpga_timer_out(const BYTE ofs, const BYTE data)
 {
-    static BYTE temp=0;
-    //printf("bus_fpga_timer_out: 0x%X=0x%X\n",ofs,data);
-    switch(ofs) {
-        case CTRL_OFS_ADDR:
-            regs.ctrl = data;
-            if (((regs.ctrl & CTRL_RUN_MASK)==0) && (timer_initialized)) {
-                timer_initialized=false;
-                SDL_RemoveTimer(myTimer);
-                last_tick = 0u;
-                printf("Timer stopped\n");
-            }
-            break;
-        case TRH_OFS_ADDR:
-            temp = data;
-            break;
-        case TRL_OFS_ADDR:
-            if ((((regs.ctrl & CTRL_WRM_MASK)>>1) == 0) || (((regs.ctrl & CTRL_WRM_MASK)>>CTRL_WRM_OFS) == 2)) {
-                regs.reload =  ((uint16_t)temp << 8) | ((uint16_t)data);
-                printf("Reload: 0x%04X\n",regs.reload);
-                if (timer_initialized) {
-                    timer_initialized=false;
-                    SDL_RemoveTimer(myTimer);
-                    last_tick =0;
-                }
-                if (regs.reload>=1000) {
-                    myTimer = SDL_AddTimer((regs.reload+500)/1000, callback, NULL);
-                    timer_initialized=true;
-                    last_tick = SDL_GetTicks();
-                    printf("Timer initialized with %d ms\n", (regs.reload+500)/1000);
-                }
-            }
-            if ((((regs.ctrl & CTRL_WRM_MASK)>>1) == 1) || (((regs.ctrl & CTRL_WRM_MASK)>>CTRL_WRM_OFS) == 2)) {
-                regs.timer =  ((uint16_t)temp << 8) | ((uint16_t)data);
-                printf("Timer: 0x%04X\n",regs.timer);
-            }
-            break;
-        default:
-            // Nothing to do
-            break;
+    switch (ofs)
+    {
+    case CTRL_OFS_ADDR:
+        regs.ctrl = data;
+        if (!(data & CTRL_RUN_MASK))
+            pending = 0;
+        else if (!(data & CTRL_TOVF_MASK) && pending > 0)
+        {
+            /* TOVF cleared: signal the next overflow that occurred meanwhile */
+            pending--;
+            regs.ctrl |= CTRL_TOVF_MASK;
+        }
+        break;
+    case TRH_OFS_ADDR:
+        temp = data;
+        break;
+    case TRL_OFS_ADDR:
+    {
+        const unsigned int wrm = (regs.ctrl & CTRL_WRM_MASK) >> CTRL_WRM_OFS;
+        const uint16_t value = (uint16_t)(((uint16_t)temp << 8) | data);
+        if (wrm == 0 || wrm == 2)
+            regs.reload = value;
+        if (wrm == 1 || wrm == 2)
+            regs.timer = value;     /* the prescaler restarts: counting starts now */
+        break;
+    }
+    default:
+        break;
     }
 }
-
-

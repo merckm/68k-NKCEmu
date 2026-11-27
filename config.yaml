@@ -1,21 +1,26 @@
 ---
+- CPUType: 68000
 - CPUSpeed: 8
-- NumWaitStates: 0
+- NumWaitStates: 3
 - GDP64XMag: 2
 - GDP64YMag: 3
-- Col256XMag: 2
-- Col256YMag: 2
-- Col256RAM: 0x000EC000
-- KeyDILSwitches: 0x0C
+- Col256XMag: 0
+- Col256YMag: 0
+- Col256RAM: 0x00000000
+- KeyDILSwitches: 0x4C
+- RamSize: 1856
+- MouseCapture: 1
+- MouseSpeed: 100
 - SoundDriver: 
 - CasFile: ./resources/cassettes/quadrat.cas
 - ListFile: ./list.lst
 - PromFile: ./resources/roms/prom.bin
 - JoystickA: 
 - JoystickB: 
-- BankBootRom: ./resources/roms/BKBOOT08.ROM
-- RomPath_A0000: ./resources/roms/pascal.bin
-- RomSize_A0000: 32768
+- BankBootRom: 
+- GPRom68000: ./resources/roms/GP710-00.ROM
+- RomPath_A0000: 
+- RomSize_A0000: 0
 - RomPath_A2000: 
 - RomSize_A2000: 0
 - RomPath_A4000: 
@@ -46,8 +51,8 @@
 - RomSize_BC000: 0
 - RomPath_BE000: 
 - RomSize_BE000: 0
-- RomPath_C0000: ./resources/roms/68008_GOSI.BIN
-- RomSize_C0000: 24576
+- RomPath_C0000: 
+- RomSize_C0000: 0
 - RomPath_C2000: 
 - RomSize_C2000: 0
 - RomPath_C4000: 
@@ -62,8 +67,8 @@
 - RomSize_CC000: 0
 - RomPath_CE000: 
 - RomSize_CE000: 0
-- RomPath_D0000: ./resources/roms/GP710508.ROM
-- RomSize_D0000: 65536
+- RomPath_D0000: 
+- RomSize_D0000: 0
 - RomPath_D2000: 
 - RomSize_D2000: 0
 - RomPath_D4000: 
@@ -87,7 +92,9 @@
 - RomPath_E6000: 
 - RomSize_E6000: 0
 - DriveA: ./resources/disks/jadossys.raw
-- DriveB: ./resources/disks/jados.img
+- DriveB: ./resources/disks/floppy.img
 - DriveC: 
 - DriveD: 
+- SDCard0: ./resources/disks/sdcard_66MB.img
+- SDCard1: 
 ...

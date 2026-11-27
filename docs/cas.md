@@ -18,7 +18,7 @@ See: [nkc-wav-utilities](https://github.com/merckm/nkc-wav-utilities)
 
 The following features are currently implemented:
 
-1. Hitting the F3 key inside of the main (GDP64) window will rewind the cassette to its begining
+1. Hitting Alt+F2 inside of the main (GDP64) window will rewind the cassette to its begining
 2. The cassette can be changed using the GUI button with a foto of a cassette tape. You can select any file with the ending ".cas". Currently you can not create a new file from the GUI, but you can easily create a empty file in your OS with the filetyoe of ".cas" and use it as a blank cassette. 
 
 ## Configuration
@@ -30,7 +30,7 @@ The following section of the configuration file is used to configure the cassett
 ## Limitations
 
 1. CAS-Files will be overwritten without any warning. 
-2. The position of the cassette can't currently be manipulated other then rewinding the cassette with the F3 key.
+2. The position of the cassette can't currently be manipulated other then rewinding the cassette with Alt+F2.
 3. Trying to read texts/data, when non is available (e.g., at end of tape) will result in the NDR-Klein Computer hanging and needing to be manually reset (like the original)
 4. Length of CAS files is only limited by free space on the disk where the CAS-file resides.
 

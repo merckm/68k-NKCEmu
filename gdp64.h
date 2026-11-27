@@ -36,6 +36,17 @@
 #define GDP_X_RES 512
 #define GDP_Y_RES 256
 
+/* Video RAM like the FPGA GDP936X: one byte per pixel, offset = y * 512 + x,
+   y = 0 is the bottom line. 256 KB per page (8bpp needs 512 lines). */
+#define GDP_VRAM_LINES 512
+#define GDP_VRAM_SIZE (GDP_X_RES * GDP_VRAM_LINES)
+#define GDP_PAGES 5             /* four EF9366 pages plus one GUI page */
+#define GDP_GUI_PAGE 4
+
+/* Pixel values; color is kept in the upper nibble (4bpp) */
+#define GDP_PIX_BG 0x00
+#define GDP_PIX_FG 0xF0
+
 typedef struct {
     BYTE status;                /* status of the gdp */
     BYTE ctrl1;                 /* CTRL1 register */
@@ -70,7 +81,8 @@ typedef struct {
     bool isGuiScreen;           /* remember if GUI screen */
     SDL_Window   *window;
     SDL_Renderer *renderer;
-    SDL_Surface  *pages[5];
+    SDL_Texture  *texture;
+    BYTE vram[GDP_PAGES][GDP_VRAM_SIZE];
 } gdp64;
 
 #ifdef __cplusplus
@@ -107,6 +119,9 @@ extern "C"
     void gdp64_p7A_out_word(int data);
     BYTE gdp64_p7B_in();
     void gdp64_p7B_out(BYTE data);
+#ifdef GDP_COLOR
+    void gdp64_p7E_out(BYTE data);   /* user character set (GDP936X) */
+#endif
     void gdp64_gui_draw_string(int x, int y, int size, const char * str);
     void gdp64_gui_input_string(int x, int y, int size, int len, char * str);
     int  gdp64_init();
@@ -115,6 +130,9 @@ extern "C"
     void gdp64_save_regs();
     void gdp64_restore_regs();
     void gdp64_set_vsync(BYTE vs);
+    void gdp64_render(int page, BYTE scroll, Uint32 *argb);
+    BYTE gdp64_vram_read(unsigned int offset);
+    void gdp64_vram_write(unsigned int offset, BYTE value);
     void gdp64_event(SDL_Event* event);
     int get_x_mag();
     int get_y_mag();

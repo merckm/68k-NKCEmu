@@ -25,7 +25,8 @@
 
 #ifndef HEADER__FPGA_TIMER
 #define HEADER__FPGA_TIMER
-#include <termios.h>
+#include <stdint.h>
+#include <stdbool.h>
 #include "nkc.h"
 
 typedef struct {
@@ -41,7 +42,9 @@ extern "C"
 
     BYTE bus_fpga_timer_in(const BYTE ofs);
     void bus_fpga_timer_out(const BYTE ofs, const BYTE data);
-    bool handle_timer(const int diff);
+    void fpga_timer_reset(void);
+    void fpga_timer_update(uint64_t now_us);   /* host real time in us, called from the CPU loop */
+    bool fpga_timer_irq(void);                 /* level 5 interrupt request (TOVF and IE) */
 
 
 #ifdef __cplusplus

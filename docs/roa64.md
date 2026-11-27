@@ -111,6 +111,15 @@ The following entries are available to configure ROMs. Each socket can be config
 
 1. Currently no configuration of static RAM is available and the RAM is hardcoded in the simulation to consist of 512 kBytes dynamic RAMS (2 RAM256 boards or 4 DRAM128 boards or one RAM256 board and 2 DRAM128 boards) in the address rang 0x00000000 to 0x007FFFFF. Aditionally 32 kByte of static RAM is automatically configured for the memory used by the "Grundprogramm" BIOS.
 
+### 68000 (CPUType: 68000)
+
+With the 68000 the same entries are used, the ROMs are loaded to the given address 1:1. In addition up to 8 ROMs with a free 6 digit hex address can be configured (address below the GP ROM at 0x1D0000):
+
+    - RomPath_100000: ./resources/roms/pascal.bin
+    - RomSize_100000: 32768
+
+The RAM (`RamSize`) ends at the lowest configured ROM, ROMs are read only.
+
 ## Future Enhancements
 
 1. Non planned.

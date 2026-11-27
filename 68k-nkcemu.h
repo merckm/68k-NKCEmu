@@ -26,65 +26,67 @@
 #ifndef SIM__HEADER
 #define SIM__HEADER
 
-/* Memory-mapped IO ports */
+/* IO port numbers (the address decoding for 68008 / 68000 is in ioaddr.h) */
 
 /* Simulated NKC hardware components
  * Key, GDP64K, COL256, Flo2, CAS, Promer, IOE, Cent, Uhr, Bankboot, Sound
  */
-#define CPU 1
-#define IOE_PORT_A (CPU * 0x00ffff30L)       // IOE Port A
-#define IOE_PORT_B (CPU * 0x00ffff31L)       // IOE Port B
-#define SOUND_ADR (CPU * 0x00ffff40L)        // sound address register
-#define SOUND_DATA (CPU * 0x00ffff41L)       // sound data register
-#define SOUND_JADOS_ADR (CPU * 0x00ffff50L)  // sound address register for JADOS
-#define SOUND_JADOS_DATA (CPU * 0x00ffff51L) // sound data register for JADOS
-#define CENT_DAT (CPU * 0x00ffff48L)         // Cent data register
-#define CENT_IN (CPU * 0x00ffff49L)          // Cent command/status register
-#define CENT_STB (CPU * 0x00ffff49L)         // Cent read strobe = command/status register
-#define KEY_DATA (CPU * 0x00ffff68L)         // Key status/data keyboard register
-#define KEY_DIP (CPU * 0x00ffff69L)          // Key data DIP switches register
-#define GDP_PAGE (CPU * 0x00ffff60L)         // GDP page register
-#define GDP_SCROLL (CPU * 0x00ffff61L)       // GDP HardscrolL) register
-#define GDP_CMD (CPU * 0x00ffff70L)          // Basis of GDP registers
-#define PROM_DAT (CPU * 0x00ffff80L)         // Promer data register
-#define PROM_A1 (CPU * 0x00ffff81L)          // Promer address LSB register
-#define PROM_A2 (CPU * 0x00ffff82L)          // Promer address MSB register
-#define MOUSE_BASE (CPU * 0x00ffff88L)
-#define MOUSE_KEY (CPU * 0x00ffff8BL)        // Mouse Key
-#define MOUSE_DOWN (CPU * 0x00ffff8CL)       // Mouse Down register
-#define MOUSE_UP (CPU * 0x00ffff8DL)         // Mouse Up register
-#define MOUSE_RIGHT (CPU * 0x00ffff8EL)      // Mouse Right register
-#define MOUSE_LEFT (CPU * 0x00ffff8FL)      // Mouse left register
-#define COLOR_A0 (CPU * 0x00ffffA0L)         // Forground COLOR used by GRUND
-#define COLOR_A1 (CPU * 0x00ffffA1L)         // Background COLOR used by GRUND
-#define FLO2_CMD (CPU * 0x00ffffC0L)         // FLO2 Command/status register
-#define FLO2_TRACK (CPU * 0x00ffffC1L)       // FLO2 Track register
-#define FLO2_SECT (CPU * 0x00ffffC2L)        // FLO2 Sector register
-#define FLO2_DATA (CPU * 0x00ffffC3L)        // FLO2 Data register
-#define FLO2_ADDI (CPU * 0x00ffffC4L)        // FLO2 Zusatz register
-#define BANKBOOT (CPU * 0x00ffffC8L)         // BankBoot register
-#define CAS_CMD (CPU * 0x00ffffCAL)          // Cas command/status register
-#define CAS_DATA (CPU * 0x00ffffCBL)         // Cas data register
-#define COL_ADDR (CPU * 0x00ffffCCL)         // Col256 address register
-#define COL_DATA (CPU * 0x00ffffCDL)         // Col256 data register
-#define COL_PAGE (CPU * 0x00ffffCEL)         // Col256 memory page selection
-#define COL_JADOS_ADDR (CPU * 0x00ffffACL)         // Col256 address register
-#define COL_JADOS_DATA (CPU * 0x00ffffADL)         // Col256 data register
-#define COL_JADOS_PAGE (CPU * 0x00ffffAEL)         // Col256 memory page selection
-#define UHR_DATA (CPU * 0x00ffffFEL)         // Uhr serial port bits
-#define SER_DATA  (CPU * 0x00ffffF0L)           // SER RX/TX data
-#define SER_STATUS (CPU * 0x00ffffF1L)           // SER Status Register
-#define SER_COMMAND (CPU * 0x00ffffF2L)          // SER Command Register
-#define SER_CONTROL (CPU * 0x00ffffF3L)          // SER Control Register
-#define FPGA_TIMER_BASE (CPU * 0x00ffffF4L)   // FPGA-Timer
-#define FPGA_TIMER_CTRL (CPU * 0x00ffffF4L)   // FPGA-Timer control register
-#define FPGA_TIMER_TRH (CPU * 0x00ffffF5L)   // FPGA-Timer timer/reload register high
-#define FPGA_TIMER_TRL (CPU * 0x00ffffF6L)   // FPGA-Timer timer/reload register low
-#define UNKNOWN (CPU * 0x00ffffffL)          // used during memory scan, will ignore
+#define IOE_PORT_A 0x30       // IOE Port A
+#define IOE_PORT_B 0x31       // IOE Port B
+#define SOUND_ADR 0x40        // sound address register
+#define SOUND_DATA 0x41       // sound data register
+#define SOUND_JADOS_ADR 0x50  // sound address register for JADOS
+#define SOUND_JADOS_DATA 0x51 // sound data register for JADOS
+#define CENT_DAT 0x48         // Cent data register
+#define CENT_IN 0x49          // Cent command/status register
+#define CENT_STB 0x49         // Cent read strobe = command/status register
+#define KEY_DATA 0x68         // Key status/data keyboard register
+#define KEY_DIP 0x69          // Key data DIP switches register
+#define GDP_PAGE 0x60         // GDP page register
+#define GDP_SCROLL 0x61       // GDP HardscrolL) register
+#define GDP_CMD 0x70          // Basis of GDP registers
+#define PROM_DAT 0x80         // Promer data register
+#define PROM_A1 0x81          // Promer address LSB register
+#define PROM_A2 0x82          // Promer address MSB register
+#define MOUSE_BASE 0x88
+#define MOUSE_KEY 0x8B        // Mouse Key
+#define MOUSE_DOWN 0x8C       // Mouse Down register
+#define MOUSE_UP 0x8D         // Mouse Up register
+#define MOUSE_RIGHT 0x8E      // Mouse Right register
+#define MOUSE_LEFT 0x8F      // Mouse left register
+#define COLOR_A0 0xA0         // Forground COLOR used by GRUND
+#define COLOR_A1 0xA1         // Background COLOR used by GRUND
+#define COLOR_CLUT_ADDR 0xA4  // GDP color extension: CLUT address
+#define COLOR_CLUT_HIGH 0xA5  // GDP color extension: CLUT data high (red)
+#define COLOR_CLUT_LOW 0xA6   // GDP color extension: CLUT data low (blue), stores entry
+#define COLOR_CLUT_MED 0xA7   // GDP color extension: CLUT data med (green)
+#define FLO2_CMD 0xC0         // FLO2 Command/status register
+#define FLO2_TRACK 0xC1       // FLO2 Track register
+#define FLO2_SECT 0xC2        // FLO2 Sector register
+#define FLO2_DATA 0xC3        // FLO2 Data register
+#define FLO2_ADDI 0xC4        // FLO2 Zusatz register
+#define BANKBOOT 0xC8         // BankBoot register
+#define CAS_CMD 0xCA          // Cas command/status register
+#define CAS_DATA 0xCB         // Cas data register
+#define COL_ADDR 0xCC         // Col256 address register
+#define COL_DATA 0xCD         // Col256 data register
+#define COL_PAGE 0xCE         // Col256 memory page selection
+#define COL_JADOS_ADDR 0xAC         // Col256 address register
+#define COL_JADOS_DATA 0xAD         // Col256 data register
+#define COL_JADOS_PAGE 0xAE         // Col256 memory page selection
+#define UHR_DATA 0xFE         // Uhr serial port bits
+#define SER_DATA  0xF0           // SER RX/TX data
+#define SER_STATUS 0xF1           // SER Status Register
+#define SER_COMMAND 0xF2          // SER Command Register
+#define SER_CONTROL 0xF3          // SER Control Register
+#define FPGA_TIMER_BASE 0xF4   // FPGA-Timer
+#define FPGA_TIMER_CTRL 0xF4   // FPGA-Timer control register
+#define FPGA_TIMER_TRH 0xF5   // FPGA-Timer timer/reload register high
+#define FPGA_TIMER_TRL 0xF6   // FPGA-Timer timer/reload register low
+#define UNKNOWN 0xFF          // used during memory scan, will ignore
 
 /* ROM and RAM sizes */
 #define MAX_BBROM 0x001fff // 8 KB ROM
-#define MAX_RAM 0x0fffff   // 1 MB of address space on 68008
 
 #ifdef __cplusplus
 extern "C"
@@ -101,6 +103,7 @@ extern "C"
     void cpu_pulse_reset(void);
     void cpu_set_fc(unsigned int fc);
     void cpu_instr_callback(int pc);
+    int cpu_irq_ack(int level);
     void toggle_trace();
 
 #ifdef __cplusplus

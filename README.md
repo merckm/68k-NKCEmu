@@ -82,7 +82,7 @@ The following table describes the functionality of these switches and buttons:
 | Turbo   | Run simulation at maximal speed | Simulate real CPU speed as configured  | On
 | INT     | Connect V-Sync to /INT line (Please make sure you have an exception handler configured to handle the autovetored interrupt before toggling this switch.) | No interrupt source | Off
 | NMI     | Connect /INT and /NMI line and generate level 7 interruopts | Line /NMI will generate a Lv2 interrupt Line /INT a Lv5 interrupt | On
-| Reset   | Reset the Computer (Alternatively you can use the F3 key) | - | -
+| Reset   | Reset the Computer (Alternatively you can use Alt+F3) | - | -
 | Paste   | Paste clipboard text as if typed over keyboard. (Mainly used inside the editor). Alternatively use the Inert key on the Keyboard above the cursor keys. | - | -
 
 The interrupt switches allow to implement the demos describer in the book ["Die Prozessoren 68000 und 68008"](https://www.ndr-nkc.de/download/books/buch_68000_und_68008.pdf) in chapter 3.5 (pp. 160-186).
@@ -105,6 +105,7 @@ The following hardware setup is simulated with the emulator. Pleae refer to the 
 * [SOUND](./docs/sound.md) Soundcard with the AY-38910 sound generator chip
 * [PROMER](./docs/promer.md) EPROM programmer
 * [IOE](./docs/ioe.md) IO Card with 2 8-bit input and 2 8-bit output ports
+* [SD-Card](./docs/sdcard.md) SPI interface of the FPGA SoC with up to 2 SD cards (SDHC) as hard disks
 
 ## Sample Screenshots
 
