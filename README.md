@@ -71,6 +71,8 @@ The fron panel has different symboly for different parts you can configure. Clic
 * Floppy Drives: Select the image files for the floppy disk drive simulation. See also the [FLO2 description](./docs/flo2.md). These files can be hot-swapped during ooperations but you may need to execute a operating system warm start (Ctrl-C) for the OS to recognize the change.
 * Joysticks: You may attach joysticks to the IOE IO ports. See also the [IOE description](./docs/ioe.md).
 
+The selections are saved to `./config.yaml` on a reset and when the emulator ends, but only if something has changed. Only the changed entries are replaced in the file (comments, order and formatting are kept), new entries are appended.
+
 In addition to the symbiols for the peripheral devices 3 toggle switches and to push buttons are available on the front panel as shown in the image below:
 
 ![Panel switches and buttons](./docs/Switches.png)
@@ -105,6 +107,7 @@ The following hardware setup is simulated with the emulator. Pleae refer to the 
 * [SOUND](./docs/sound.md) Soundcard with the AY-38910 sound generator chip
 * [PROMER](./docs/promer.md) EPROM programmer
 * [IOE](./docs/ioe.md) IO Card with 2 8-bit input and 2 8-bit output ports
+* [SER](./docs/ser.md) 6551 serial interface (UDP / socat, interrupt like the FPGA SoC)
 * [SD-Card](./docs/sdcard.md) SPI interface of the FPGA SoC with up to 2 SD cards (SDHC) as hard disks
 
 ## Sample Screenshots

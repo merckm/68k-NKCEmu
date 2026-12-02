@@ -109,6 +109,7 @@ int g_start_gp_ram = 0x0E0000;
 bool g_cpu68000 = false;   /* 16 bit IO bus (68000) instead of 68008 */
 bool g_alwaysBoot = false; /* 68000: GP ROM mirrored to all addresses after reset */
 unsigned int g_ramTop = 0x80000; /* end of the RAM from address 0 (RamSize) */
+unsigned int g_gpRomStart = MEM68000_ROM_DEFAULT; /* 68000: GP ROM address (GPRomAddr68000) */
 static int g_vsyncIrqLevel = 0; /* interrupt level requested by VSYNC */
 static int g_irqLevel = -1;     /* level passed to the CPU, -1: unknown */
 
@@ -141,6 +142,7 @@ static void boot_reset(void)
     g_alwaysBoot = g_cpu68000;
     fpga_timer_reset();
     spi_reset();
+    ser_reset();
     g_irqLevel = -1;
 }
 
@@ -346,7 +348,7 @@ void handle_event()
         if (event.window.windowID == g_gdpWindowId)
         {
             gdp64_event(&event);
-            mouse_event(&event);
+            const bool mouseKey = mouse_event(&event);
 
             if (event.type == SDL_KEYDOWN)
             {
@@ -367,7 +369,7 @@ void handle_event()
             }
             if (g_gdp.isGuiScreen)
                 gui_event(&event);
-            else
+            else if (!mouseKey)
                 key_event(&event);
             if (event.type == SDL_JOYAXISMOTION)
                 log_debug("Joystick-Event");
@@ -500,8 +502,12 @@ static unsigned int io_read_byte(int port, unsigned int address)
         return 0;
     case GDP_CMD + 14:
         return 0;
-    case GDP_CMD + 15:
+    case GDP_CMD + 15:          // extension modes (GDP color extension), like gdp_decoder.vhd
+#ifdef GDP_COLOR
+        return gdp_color_get_mode();
+#else
         return 0;
+#endif
     case PROM_DAT:
         return promer_p80_in();
     case PROM_A1:
@@ -1056,8 +1062,10 @@ unsigned int m68k_read_disassembler_32(unsigned int address)
 }
 
 /*
- 68000: load the GP ROM to 0x1D0000 and check its vectors. The SoC reads the reset
- vectors from the mirrored ROM, so the reset PC must be patched to the physical ROM address.
+ 68000: load the GP ROM to GPRomAddr68000 (default 0x1D0000) and check its vectors. The SoC
+ reads the reset vectors from the mirrored ROM, so the reset PC must be the physical ROM
+ address. It is set here to the configured ROM address (offset in the ROM is kept), so the
+ same ROM image runs at every address. On the FPGA the ROM must be built for its address.
  */
 static void load_rom_68000(void)
 {
@@ -1076,22 +1084,34 @@ static void load_rom_68000(void)
 
     const unsigned int ssp = READ_LONG(g_ram, MEM68000_ROM_START);
     const unsigned int pc = READ_LONG(g_ram, MEM68000_ROM_START + 4);
-    if (pc >= MEM68000_ROM_START && pc < MEM68000_ROM_START + MEM68000_ROM_SIZE)
-        log_info("GP ROM reset vector is patched: PC=%08X, SSP=%08X", pc, ssp);
-    else if (pc < MEM68000_ROM_SIZE)
-        log_warn("GP ROM reset vector is NOT patched to the ROM address: PC=%08X, expected %08X",
-                 pc, MEM68000_ROM_START + pc);
+    const unsigned int romPc = MEM68000_ROM_START + (pc & (MEM68000_ROM_SIZE - 1));
+    if (pc != romPc)
+    {
+        WRITE_LONG(g_ram, MEM68000_ROM_START + 4, romPc);
+        log_info("GP ROM reset vector PC=%08X set to the ROM address %06X", pc, romPc);
+    }
     else
-        log_warn("GP ROM reset vector PC=%08X is outside of the ROM (%06X-%06X)",
-                 pc, MEM68000_ROM_START, MEM68000_ROM_START + MEM68000_ROM_SIZE - 1);
+        log_info("GP ROM reset vector: PC=%08X, SSP=%08X", pc, ssp);
     if ((ssp & 1) || !mem_ram_68000(ssp - 1, g_ramTop))
         log_warn("GP ROM reset vector SSP=%08X doesn't point to RAM", ssp);
+}
+
+/* 68000: GP ROM address from GPRomAddr68000 (64 KB aligned, GP ROM + GP RAM below the video RAM) */
+void set_gp_rom_addr(void)
+{
+    const unsigned long addr = g_config.gpRomAddr68000;
+    if (addr < 0x10000 || addr > MEM68000_ROM_MAX || (addr & 0xFFFF) != 0)
+        exit_error("GPRomAddr68000 %06lX: must be 64 KB aligned, 0x010000..0x%06X", addr, MEM68000_ROM_MAX);
+    g_gpRomStart = (unsigned int)addr;
+    if (g_cpu68000)
+        log_info("GP ROM %06X-%06X, GP RAM %06X-%06X", MEM68000_ROM_START, MEM68000_ROM_START + MEM68000_ROM_SIZE - 1,
+                 MEM68000_GPRAM_START, MEM68000_GPRAM_START + MEM68000_GPRAM_SIZE - 1);
 }
 
 /*
  RAM from address 0 with the size of RamSize (KB). Above it, writes are ignored (unused
  addresses), so the RAM test of the GP / JADOS finds the configured size.
- 68008: up to the first configured ROM, 68000: up to the first configured ROM or the GP ROM (0x1D0000).
+ 68008: up to the first configured ROM, 68000: up to the first configured ROM or the GP ROM (GPRomAddr68000).
  */
 void set_ram_size(void)
 {
@@ -1221,7 +1241,8 @@ int cpu_irq_ack(int level)
 static void irq_update(void)
 {
     int level = g_vsyncIrqLevel;
-    if (fpga_timer_irq() && level < M68K_IRQ_5)
+    /* timer and SER (6551) share the level 5 interrupt like in the SoC */
+    if ((fpga_timer_irq() || ser_irq()) && level < M68K_IRQ_5)
         level = M68K_IRQ_5;
     if (level != g_irqLevel)
     {
@@ -1269,7 +1290,9 @@ void cpu_instr_callback(int pc)
         g_vsyncIrqLevel = 0;
 
     /* FPGA timer: 1 MHz time base from the host real time */
-    fpga_timer_update((uint64_t)akttime.tv_sec * 1000000u + (uint64_t)akttime.tv_usec);
+    const uint64_t now_us = (uint64_t)akttime.tv_sec * 1000000u + (uint64_t)akttime.tv_usec;
+    fpga_timer_update(now_us);
+    ser_poll(now_us);
     irq_update();
 
     // Process events but only every 10 ms
@@ -1322,6 +1345,7 @@ int main(int argc, char **argv)
     cent_setFile(g_config.listFile);
     promer_setFile(g_config.promFile);
 
+    set_gp_rom_addr();
     load_roms();
     set_ram_size();
 

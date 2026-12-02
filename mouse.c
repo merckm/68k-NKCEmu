@@ -42,8 +42,9 @@
  mouse is captured: the host pointer is invisible and is warped back to the window centre when
  it comes near the border, so the NKC pointer can reach every border. The movement is still
  taken from the absolute host positions (desktop pixels, same scaling as without capturing).
- Alt+F12 or losing the focus releases the mouse; it is captured again after the pointer has left
- and re-entered the window. Capturing needs pointer warping, which doesn't work e.g. with WSLg
+ F12 / Alt+F12 or losing the focus releases the mouse (F12 also shows the host pointer again; while
+ the mouse is captured F12 isn't passed to the NKC);
+ it is captured again after the pointer has left and re-entered the window. Capturing needs pointer warping, which doesn't work e.g. with WSLg
  (Windows / WSL): this is detected and capturing is switched off. MouseCapture: 0 in the
  configuration disables it as well.
  Not captured: when the host pointer leaves the window over a border, the NKC pointer is pushed
@@ -71,7 +72,7 @@ extern config g_config;
 #define MAX_COUNT 255u
 
 #define WINDOW_TITLE         "GDP64 graphics output for NKC 68k"
-#define WINDOW_TITLE_CAPTURE WINDOW_TITLE " - Maus gefangen (Alt+F12 gibt frei)"
+#define WINDOW_TITLE_CAPTURE WINDOW_TITLE " - Maus gefangen (F12 gibt frei)"
 
 static unsigned int cnt_up = 0, cnt_down = 0, cnt_right = 0, cnt_left = 0;
 static bool delivered = false;      /* 0x8D copied the counters since the last 0x8E */
@@ -168,6 +169,8 @@ static void set_capture(Uint32 windowID, bool on)
         return;
     captured = on;
     warp_pending = false;
+    if (on)
+        hide_pointer(true);
     SDL_Window *window = SDL_GetWindowFromID(windowID);
     if (window != NULL)
         SDL_SetWindowTitle(window, on ? WINDOW_TITLE_CAPTURE : WINDOW_TITLE);
@@ -193,7 +196,7 @@ static int dist2(int x1, int y1, int x2, int y2)
     return (x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2);
 }
 
-void mouse_event(SDL_Event *event)
+bool mouse_event(SDL_Event *event)
 {
     static const BYTE key_map[] = {0x80, 0x20, 0x40};
     switch (event->type)
@@ -258,10 +261,15 @@ void mouse_event(SDL_Event *event)
         break;
     }
     case SDL_KEYDOWN:
-        if ((event->key.keysym.mod & KMOD_ALT) && event->key.keysym.sym == SDLK_F12 && captured)
+        /* F12 (also with Alt) releases the captured mouse; the key isn't passed to the NKC then.
+           Not captured, F12 is a normal NKC key (Alt+F12 is ignored by key.c). */
+        if (event->key.keysym.sym == SDLK_F12 && captured)
         {
             set_capture(event->key.windowID, false);
             released = true;
+            hide_pointer(false);    /* show the host pointer again */
+            fprintf(stderr, "Mouse: released (F12)\n");
+            return true;
         }
         break;
     case SDL_WINDOWEVENT:
@@ -291,6 +299,7 @@ void mouse_event(SDL_Event *event)
     default:
         break;
     }
+    return false;
 }
 
 BYTE bus_mouse_in(const BYTE ofs)

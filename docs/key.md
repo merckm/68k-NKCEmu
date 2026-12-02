@@ -48,6 +48,8 @@ The keyboard is decoded like the PS/2 keyboard of the Tang Nano FPGA (`PS2_Decod
 the physical key is translated with the FPGA table (German layout), e.g. Backspace = 0x7F,
 Delete = 0x07, Insert = 0x16, Home = 0x11 'S', End = 0x11 'D', F1..F12 send the editor
 sequences, Ctrl+Esc and Ctrl+Alt+Del reset the NKC. The codes are buffered in a FIFO.
+AltGr+Q and Shift+^ send '@' (0x40), AltGr+ß sends '\\' (0x5C).
 
 Emulator functions use the Alt key: Alt+F1 full screen, Alt+F2 rewind the cassette,
-Alt+F3 reset, Alt+F4 trace on/off, Alt+F12 release the captured mouse, Alt+Insert paste.
+Alt+F3 reset, Alt+F4 trace on/off, Alt+Insert paste. F12 (or Alt+F12) releases the captured mouse;
+while the mouse is captured F12 is not passed to the NKC.

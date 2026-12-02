@@ -1,100 +1,59 @@
 ---
-- CPUType: 68000
-- CPUSpeed: 8
-- NumWaitStates: 3
-- GDP64XMag: 2
-- GDP64YMag: 3
-- Col256XMag: 0
-- Col256YMag: 0
-- Col256RAM: 0x00000000
-- KeyDILSwitches: 0x4C
-- RamSize: 1856
-- MouseCapture: 1
-- MouseSpeed: 100
-- SoundDriver: 
-- CasFile: ./resources/cassettes/quadrat.cas
-- ListFile: ./list.lst
-- PromFile: ./resources/roms/prom.bin
-- JoystickA: 
-- JoystickB: 
-- BankBootRom: 
-- GPRom68000: ./resources/roms/GP710-00.ROM
-- RomPath_A0000: 
-- RomSize_A0000: 0
-- RomPath_A2000: 
-- RomSize_A2000: 0
-- RomPath_A4000: 
-- RomSize_A4000: 0
-- RomPath_A6000: 
-- RomSize_A6000: 0
-- RomPath_A8000: 
-- RomSize_A8000: 0
-- RomPath_AA000: 
-- RomSize_AA000: 0
-- RomPath_AC000: 
-- RomSize_AC000: 0
-- RomPath_AE000: 
-- RomSize_AE000: 0
-- RomPath_B0000: 
-- RomSize_B0000: 0
-- RomPath_B2000: 
-- RomSize_B2000: 0
-- RomPath_B4000: 
-- RomSize_B4000: 0
-- RomPath_B6000: 
-- RomSize_B6000: 0
-- RomPath_B8000: 
-- RomSize_B8000: 0
-- RomPath_BA000: 
-- RomSize_BA000: 0
-- RomPath_BC000: 
-- RomSize_BC000: 0
-- RomPath_BE000: 
-- RomSize_BE000: 0
-- RomPath_C0000: 
-- RomSize_C0000: 0
-- RomPath_C2000: 
-- RomSize_C2000: 0
-- RomPath_C4000: 
-- RomSize_C4000: 0
-- RomPath_C6000: 
-- RomSize_C6000: 0
-- RomPath_C8000: 
-- RomSize_C8000: 0
-- RomPath_CA000: 
-- RomSize_CA000: 0
-- RomPath_CC000: 
-- RomSize_CC000: 0
-- RomPath_CE000: 
-- RomSize_CE000: 0
-- RomPath_D0000: 
-- RomSize_D0000: 0
-- RomPath_D2000: 
-- RomSize_D2000: 0
-- RomPath_D4000: 
-- RomSize_D4000: 0
-- RomPath_D6000: 
-- RomSize_D6000: 0
-- RomPath_D8000: 
-- RomSize_D8000: 0
-- RomPath_DA000: 
-- RomSize_DA000: 0
-- RomPath_DC000: 
-- RomSize_DC000: 0
-- RomPath_DE000: 
-- RomSize_DE000: 0
-- RomPath_E0000: 
-- RomSize_E0000: 0
-- RomPath_E2000: 
-- RomSize_E2000: 0
-- RomPath_E4000: 
-- RomSize_E4000: 0
-- RomPath_E6000: 
-- RomSize_E6000: 0
-- DriveA: ./resources/disks/jadossys.raw
-- DriveB: ./resources/disks/floppy.img
-- DriveC: 
-- DriveD: 
-- SDCard0: ./resources/disks/sdcard_66MB.img
-- SDCard1: 
+# Configuration file for the NKC 68K emulator (68000, like the Tang Nano FPGA SoC)
+# The emulator saves changed entries (front panel selections) on reset / exit; comments are kept.
+#
+# Memory map 68000 (CPU addresses):
+#   0x000000 .. GPRomAddr68000-1   RAM (RamSize KB, in the FPGA: SDRAM)
+#   GPRomAddr68000 + 0x00000       GP ROM, 64 KB (BIOS, read only)
+#   GPRomAddr68000 + 0x10000       GP RAM, 64 KB (BIOS variables and stack)
+#   0x800000 .. 0x8FFFFF           GDP video RAM window, 4 pages a 256 KB (0x900000 mirrors it),
+#                                  pixel = 0x800000 + page * 0x40000 + y * 512 + x (y = 0: bottom line)
+#   0xFFFE00 .. 0xFFFFFF           IO ports: address = 0xFFFE00 + 2 * port
+# FPGA: RAM and GP RAM are in the 8 MB SDRAM, its last 1 MB (0x700000-0x7FFFFF) is the video RAM,
+# so RAM and GP RAM must end below 0x700000 -> GPRomAddr68000 max. 0x6E0000 (7040 KB RAM).
+
+# --- CPU ---------------------------------------------------------------------------------------
+- CPUType: 68000            # 68008 (8 bit IO bus) or 68000 (16 bit IO bus)
+- CPUSpeed: 8               # CPU speed in MHz (Turbo switch off)
+- NumWaitStates: 3          # wait states for memory accesses
+
+# --- Memory ------------------------------------------------------------------------------------
+- GPRom68000: ./resources/roms/GP710R5-FPGA-smooth.ROM   # GP BIOS ROM (64 KB); the reset PC is set to GPRomAddr68000
+- GPRomAddr68000: 0x6E0000  # GP ROM address: 64 KB aligned, 0x010000..0x6E0000 (default 0x1D0000), GP RAM behind it
+- RamSize: 7040             # RAM in KB from address 0, 0 = up to the GP ROM. Max. = GPRomAddr68000 / 1024
+                            # (0x1D0000: 1856 KB, 0x6E0000: 7040 KB). 68008: max. 1024 or up to the first ROM
+- BankBootRom:              # 68008 only: BANKBOOT ROM
+# Additional ROMs (read only, below the GP ROM; the RAM ends at the lowest ROM), e.g.:
+#   - RomPath_100000: ./resources/roms/pascal.bin
+#   - RomSize_100000: 32768
+# 68008 ROM slots: RomPath_A0000 .. RomPath_E6000 / RomSize_xxxxx (8 KB steps)
+
+# --- Display -----------------------------------------------------------------------------------
+- GDP64XMag: 2              # magnification of the GDP window in X direction
+- GDP64YMag: 3              # magnification of the GDP window in Y direction
+- Col256XMag: 0             # COL256 card (mono build only): magnification X, 0 = off
+- Col256YMag: 0             # COL256 card (mono build only): magnification Y
+- Col256RAM: 0x00000000     # COL256 card (mono build only): RAM address (0xCC000 or 0xEC000)
+
+# --- Keyboard / mouse --------------------------------------------------------------------------
+- KeyDILSwitches: 0x4C      # DIP switches of the KEY card: bit 1 autoboot, bit 2 RTC, bit 3 GDP64HS,
+                            # bit 4 hard disk, bit 5 IDE, bit 6 GDP-FPGA (SD card, colors, smoothing)
+- MouseSpeed: 100           # mouse sensitivity in percent (100: NKC pointer follows the host pointer 1:1)
+- MouseCapture: 1           # 1: capture the mouse in the GDP window (F12 releases), 0: off
+
+# --- Peripherals -------------------------------------------------------------------------------
+- SoundDriver:              # SDL audio driver, empty = default
+- CasFile: ./resources/cassettes/quadrat.cas   # CAS cassette interface
+- ListFile: ./list.lst      # printer output (Centronics)
+- PromFile: ./resources/roms/prom.bin          # PROMER EPROM programmer
+- JoystickA:                # IOE joystick port A
+- JoystickB:                # IOE joystick port B
+
+# --- Drives ------------------------------------------------------------------------------------
+- DriveA: ./resources/disks/jadossys.raw       # FLO2 floppy drive A
+- DriveB: ./resources/disks/floppy.img         # FLO2 floppy drive B
+- DriveC:                   # FLO2 floppy drive C
+- DriveD:                   # FLO2 floppy drive D
+- SDCard0: ./resources/disks/sdcard_66MB.img   # SD card at the SPI interface (GP: needs KeyDILSwitches bit 6)
+- SDCard1:                  # second SD card
 ...

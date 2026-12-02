@@ -43,7 +43,8 @@ extern "C"
 {
 #endif
 
-    void mouse_event(SDL_Event *event);
+    /* returns true if the event was used by the mouse (key F12 releasing the mouse) */
+    bool mouse_event(SDL_Event *event);
     BYTE bus_mouse_in(const BYTE ofs);
     void bus_mouse_out(const BYTE ofs, const BYTE data);
 

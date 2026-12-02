@@ -113,12 +113,25 @@ The following entries are available to configure ROMs. Each socket can be config
 
 ### 68000 (CPUType: 68000)
 
-With the 68000 the same entries are used, the ROMs are loaded to the given address 1:1. In addition up to 8 ROMs with a free 6 digit hex address can be configured (address below the GP ROM at 0x1D0000):
+With the 68000 the same entries are used, the ROMs are loaded to the given address 1:1. In addition up to 8 ROMs with a free 6 digit hex address can be configured (address below the GP ROM, default 0x1D0000):
 
     - RomPath_100000: ./resources/roms/pascal.bin
     - RomSize_100000: 32768
 
 The RAM (`RamSize`) ends at the lowest configured ROM, ROMs are read only.
+
+The GP ROM (`GPRom68000`, 64 KB) is loaded to `GPRomAddr68000` (default 0x1D0000, 64 KB aligned,
+max. 0x6E0000), the 64 KB GP RAM follows directly behind it. On the FPGA RAM and GP RAM are in the
+8 MB SDRAM (CPU address = SDRAM address), the last 1 MB (0x700000-0x7FFFFF) is the GDP video RAM,
+so RAM and GP RAM must end below 0x700000. Without `RamSize` the RAM reaches up
+to the GP ROM. Example for 7 MB RAM like the 8 MB SDRAM of the Tang Nano (VRAM in the top 1 MB):
+
+    - GPRomAddr68000: 0x6E0000     # RAM 0x000000-0x6DFFFF, GP ROM 0x6E0000, GP RAM 0x6F0000
+
+The reset PC of the ROM image is set to the configured ROM address when loading (the offset in the
+ROM is kept), so the same ROM image runs at every address. On the FPGA the ROM must be built for its
+address (`DC.l $1d0000+start` in the GP source). The GP must search the RAM above 2 MB: the
+`grenze` limit of the GP (originally 0x1FF7FF) is 0x7FFBFF in `GP710R5-FPGA-smooth.ROM`.
 
 ## Future Enhancements
 

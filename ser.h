@@ -27,6 +27,8 @@
 #define HEADER__SER
 #include <termios.h>
 #include "nkc.h"
+#include <stdbool.h>
+#include <stdint.h>
 
 typedef struct {
     BYTE rx_data;                /* RX-data */
@@ -53,6 +55,8 @@ extern "C"
     void ser_pF3_out(BYTE data);
     void ser_reset();
     void ser_close();
+    void ser_poll(uint64_t now_us);
+    bool ser_irq(void);
 
 #ifdef __cplusplus
 }

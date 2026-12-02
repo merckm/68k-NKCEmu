@@ -55,6 +55,7 @@ void gdp_color_reset(void)
     g_gdpColor.fg = 0x01;           /* bg: black, fg: white */
     g_gdpColor.bg = 0x00;
     g_gdpColor.mode = 0;
+    g_gdpColor.smooth = false;
     g_gdpColor.clutAddr = 0;
     g_gdpColor.tempHigh = 0;
     g_gdpColor.tempMed = 0;
@@ -147,6 +148,12 @@ void gdp_color_set_mode(uint8_t data)
     if (mode != g_gdpColor.mode)
         g_gdpColor.changed = true;
     g_gdpColor.mode = mode;
+    g_gdpColor.smooth = (data & 0x02) != 0;
+}
+
+uint8_t gdp_color_get_mode(void)
+{
+    return (uint8_t)((g_gdpColor.smooth ? 0x02 : 0x00) | (g_gdpColor.mode & 0x01));
 }
 
 uint8_t gdp_color_fg(void)

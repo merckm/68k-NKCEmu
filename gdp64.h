@@ -130,7 +130,7 @@ extern "C"
     void gdp64_save_regs();
     void gdp64_restore_regs();
     void gdp64_set_vsync(BYTE vs);
-    void gdp64_render(int page, BYTE scroll, Uint32 *argb);
+    int gdp64_render(int page, BYTE scroll, Uint32 *argb);   /* returns the lines (256 / 512) */
     BYTE gdp64_vram_read(unsigned int offset);
     void gdp64_vram_write(unsigned int offset, BYTE value);
     void gdp64_event(SDL_Event* event);

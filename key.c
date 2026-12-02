@@ -192,7 +192,8 @@ int key_decode(SDL_Scancode sc, Uint16 mod, BYTE codes[2])
     int ps2 = ps2_scancode(sc);
     if (ps2 < 0)
         return 0;
-    const bool ralt = (mod & KMOD_RALT) != 0;
+    /* AltGr: X11 often reports it as mode switch (ISO_Level3_Shift) instead of right Alt */
+    const bool ralt = (mod & (KMOD_RALT | KMOD_MODE)) != 0;
     /* AltGr may come as Ctrl + AltGr (Windows): no Ctrl then */
     const bool ctrl = (mod & KMOD_RCTRL) != 0 || ((mod & KMOD_LCTRL) != 0 && !ralt);
     const bool alt = ralt || (mod & KMOD_LALT) != 0;
@@ -337,7 +338,11 @@ void key_event(SDL_Event* event)
         return;                 /* releasing a key has no effect (FPGA) */
 
     const SDL_Keycode sym = event->key.keysym.sym;
-    const Uint16 mod = event->key.keysym.mod;
+    Uint16 mod = event->key.keysym.mod;
+    /* AltGr key held but not reported as modifier (depends on the X11 keyboard mapping) */
+    const Uint8 *state = SDL_GetKeyboardState(NULL);
+    if (state[SDL_SCANCODE_RALT] || state[SDL_SCANCODE_MODE])
+        mod |= KMOD_RALT;
     if (mod & KMOD_ALT)
     {
         /* emulator functions: Alt+Insert pastes the clipboard, Alt+F1..F4 / F12 elsewhere */

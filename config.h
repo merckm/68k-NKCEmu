@@ -54,6 +54,7 @@
 #define RAM_SIZE 27
 #define SD_CARD_0 28
 #define SD_CARD_1 29
+#define GP_ROM_ADDR_68000 30
 #define CONFIG_UNKNOWN 1000
 #define MAX_FIXED_ROMS 36   /* RomPath_A0000..RomPath_E6000 (68008 ROM slots) */
 #define MAX_ROMS 44         /* + 8 slots with a free address: RomPath_XXXXXX / RomSize_XXXXXX */
@@ -88,7 +89,8 @@ typedef struct {
 	char * joystickA;
 	char * joystickB;
 	char * bankBootRom;
-	char * gpRom68000;       /* 68000: GP ROM, loaded to 0x1D0000 */
+	char * gpRom68000;       /* 68000: GP ROM, loaded to gpRomAddr68000 */
+	unsigned long gpRomAddr68000; /* 68000: GP ROM address (default 0x1D0000), GP RAM follows */
 	rom roms[MAX_ROMS];
 	char * diskA;
 	char * diskB;

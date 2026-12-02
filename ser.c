@@ -39,12 +39,32 @@
 #include <unistd.h>
 #include <stdbool.h>
 #include "ram_fifo.h"
+#include <stdint.h>
 
 //#define USE_THREAD
 
 // Status Register bits
 #define STATUS_RX_FULL  8       // Receiver full
 #define STATUS_TX_EMPTY 0x10    // Transmitter empty
+#define STATUS_IRQ      0x80    // Interrupt
+
+// Command register bits
+#define CMD_IRQ_RX_DIS  0x02    // Receiver interrupt disabled
+#define CMD_TIC_MASK    0x1C    // Echo mode + transmitter control
+#define CMD_TIC_IRQ     0x04    // TX interrupt enabled, RTS low, no echo
+
+#define POLL_INTERVAL_US 100    // socket polling for the receiver interrupt
+
+/*
+ Interrupt like the 6551 of the Tang Nano SoC (Ser1.vhd), active as long as
+   - a received byte is available and command bit 1 = 0 (cleared by reading the data), or
+   - the transmitter took a byte and command bits 4:2 = 001 (cleared by writing the data
+     or another transmitter control). The emulation sends at once, so the transmitter
+     is empty again directly after writing the data.
+ Status bit 7 shows the interrupt; reading the status does not clear it (like the SoC).
+ */
+static bool tx_irq = false;
+static uint64_t last_poll_us = 0;
 
 // Command register bits
 #define CMD_TX_CTRL 0x0C    // Transmitter steuerung
@@ -167,6 +187,7 @@ BYTE ser_pF0_in()
 void ser_pF0_out(BYTE b)
 {
     regs.tx_data = b;
+    tx_irq = (regs.command & CMD_TIC_MASK) == CMD_TIC_IRQ;
     // Trigger UDP Transmit
     const char buf[2]={b,0};
     const ssize_t nwrite=1;
@@ -199,7 +220,7 @@ BYTE ser_pF1_in()
     }else{
         printf("F1: Warning Socket is not open\n");
     }
-    return regs.status | STATUS_TX_EMPTY;
+    return regs.status | STATUS_TX_EMPTY | (ser_irq() ? STATUS_IRQ : 0);
 }
 
 void close_socket(void)
@@ -228,9 +249,10 @@ void close_socket(void)
 
 void ser_pF1_out(BYTE b)
 {
-    // Soft-reset triggered. Reset Configuration to default
+    // Soft reset like the SoC: control bits 4:0 (baud rate) cleared, RX empty, TX empty,
+    // the command register is not changed
     close_socket();
-    regs.command &= ~0x1f;  // Reset baudrate
+    regs.control &= ~0x1f;
     regs.status = 0x10; // RX,TX-leer
 }
 
@@ -330,6 +352,8 @@ BYTE ser_pF3_in(void)
 void ser_pF2_out(BYTE b)
 {
     regs.command = b;
+    if ((b & CMD_TIC_MASK) != CMD_TIC_IRQ)
+        tx_irq = false;
     printf("ser.command: 0x%02X\n",(unsigned int)b);
 }
 
@@ -341,4 +365,31 @@ BYTE ser_pF2_in(void)
 void ser_close()
 {
     close_socket();
+}
+
+/* Hardware reset: like the SoC, command = 0x02 (receiver interrupt disabled) */
+void ser_reset()
+{
+    close_socket();
+    memset(&regs, 0, sizeof(regs));
+    regs.command = CMD_IRQ_RX_DIS;
+    regs.status = STATUS_TX_EMPTY;
+    tx_irq = false;
+}
+
+/* Polls the socket (at most every POLL_INTERVAL_US) so a received byte raises the interrupt */
+void ser_poll(uint64_t now_us)
+{
+    if (!socket_open || now_us - last_poll_us < POLL_INTERVAL_US)
+        return;
+    last_poll_us = now_us;
+#ifndef USE_THREAD
+    receive();
+#endif
+}
+
+bool ser_irq(void)
+{
+    const bool rx = socket_open && !fifo_empty(&myfifo) && !(regs.command & CMD_IRQ_RX_DIS);
+    return rx || tx_irq;
 }
