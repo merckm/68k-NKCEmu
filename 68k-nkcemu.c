@@ -378,7 +378,7 @@ void handle_event()
 
         if (event.window.windowID == g_guiWindowId)
         {
-            if (!g_gdp.isGuiScreen && event.type == SDL_KEYDOWN)
+            if (!g_gdp.isGuiScreen && (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP))
                 key_event(&event);
             else
                 gui_event(&event);
@@ -459,6 +459,10 @@ static unsigned int io_read_byte(int port, unsigned int address)
         return key_p68_in();
     case KEY_DIP:
         return key_p69_in();
+    case KEY_CTRL:
+        return key_p6a_in();
+    case KEY_RAW:
+        return key_p6b_in();
 #ifdef GDP_COLOR
     case COLOR_A0:
     case COLOR_A1:
@@ -767,6 +771,12 @@ static bool io_write_byte(int port, unsigned int value, unsigned int address)
         return true;
     case KEY_DIP:
         key_p69_out(value & 0xff);
+        return true;
+    case KEY_CTRL:
+        key_p6a_out(value & 0xff);
+        return true;
+    case KEY_RAW:
+        key_p6b_out(value & 0xff);
         return true;
     case GDP_PAGE:
         gdp64_p60_out(value & 0xff);
@@ -1241,8 +1251,8 @@ int cpu_irq_ack(int level)
 static void irq_update(void)
 {
     int level = g_vsyncIrqLevel;
-    /* timer and SER (6551) share the level 5 interrupt like in the SoC */
-    if ((fpga_timer_irq() || ser_irq()) && level < M68K_IRQ_5)
+    /* timer, SER (6551) and the PS/2 RAW mode share the level 5 interrupt like in the SoC */
+    if ((fpga_timer_irq() || ser_irq() || key_irq()) && level < M68K_IRQ_5)
         level = M68K_IRQ_5;
     if (level != g_irqLevel)
     {

@@ -26,6 +26,7 @@
 #ifndef HEADER__KEY
 #define HEADER__KEY
 
+#include <stdbool.h>
 #include "nkc.h"
 
 typedef struct
@@ -53,6 +54,13 @@ extern "C"
     void key_p68_out(BYTE data);
     BYTE key_p69_in();
     void key_p69_out(BYTE data);
+    BYTE key_p6a_in(void);              /* PS/2 RAW mode: status */
+    void key_p6a_out(BYTE data);        /* PS/2 RAW mode: control */
+    BYTE key_p6b_in(void);              /* PS/2 RAW mode: byte from the keyboard */
+    void key_p6b_out(BYTE data);        /* PS/2 RAW mode: byte to the keyboard */
+    bool key_irq(void);                 /* level 5 interrupt request (RAW mode, RX, enabled) */
+    bool key_raw_mode(void);
+    int key_raw_scancode(SDL_Scancode sc, BYTE out[8], bool release);
     void key_reset();
     void key_event(SDL_Event *event);
     int key_decode(SDL_Scancode sc, Uint16 mod, BYTE codes[2]);

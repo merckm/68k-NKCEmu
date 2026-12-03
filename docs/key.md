@@ -53,3 +53,26 @@ AltGr+Q and Shift+^ send '@' (0x40), AltGr+ß sends '\\' (0x5C).
 Emulator functions use the Alt key: Alt+F1 full screen, Alt+F2 rewind the cassette,
 Alt+F3 reset, Alt+F4 trace on/off, Alt+Insert paste. F12 (or Alt+F12) releases the captured mouse;
 while the mouse is captured F12 is not passed to the NKC.
+
+## PS/2 RAW mode (Tang Nano SoC extension)
+
+Like `PS2Keyboard.vhd` of the SoC the firmware can switch the keyboard from the ASCII mode
+(NKC codes on 0x68/0x69, default after reset) to the RAW mode: then the make/break codes
+(scan code set 2) go directly to the firmware and the firmware sends commands to the keyboard.
+Both modes are never active at the same time.
+
+| Port (68000 address)   | Read                                     | Write                                   |
+| ---------------------- | ---------------------------------------- | --------------------------------------- |
+| 0x6A (`$FFFFFED4`)     | status: b7 byte available (RAW), b6 TX busy, b5 TX error, b4 parity error, b3 FIFO overflow, b2 timeout, b1 mode switch pending, b0 mode (1 = RAW); b5..b2 are cleared by reading | control: b7 clear FIFO, b2 RX interrupt enable, b0 mode (0 = ASCII, 1 = RAW) |
+| 0x6B (`$FFFFFED6`)     | next byte from the keyboard (RAW)        | byte to the keyboard (RAW and TX busy = 0, otherwise TX error) |
+
+- RAW mode: no NKC codes (0x68 always reports "no key"), no Ctrl+Esc / Ctrl+Alt+Del reset,
+  no clipboard paste. The FIFO holds 16 bytes; when it is full the keyboard buffers.
+- The RX interrupt (data available and b2 set) uses the level 5 autovector shared with the timer and
+  the serial interface; the status bit 7 tells the source.
+- The firmware has to wait for the answer of the keyboard after each byte (0xFA, 0xFE = resend).
+  The emulated keyboard answers immediately: ED/F3/F0 xx (0xFA, F0 00 returns the set 2),
+  EE (echo), F2 (ID AB 83), F4/F5/F6, FE (resend), FF (0xFA 0xAA); only scan code set 2 is emulated.
+- Back to the ASCII mode the SoC initialises the keyboard again (typematic rate, enable, LEDs);
+  Caps/Num Lock are off then.
+- Emulator functions (Alt+F1..F4, Alt+F12, Alt+Insert) are not passed to the NKC in RAW mode either.

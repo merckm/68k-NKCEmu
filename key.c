@@ -30,6 +30,9 @@
  *  - the NKC codes go into a FIFO; port 0x68 shows the oldest code (bit 7 = 0: valid),
  *    reading port 0x69 (DIP switches) removes it. Releasing a key has no effect.
  *  - Ctrl+Esc and Ctrl+Alt+Del reset the NKC
+ *  - PS/2 RAW mode (ports 0x6A/0x6B, switchable by the FW): make/break codes (set 2) go
+ *    directly to the FW, the FW sends commands to the (emulated) keyboard; in RAW mode
+ *    there is no NKC code, no Ctrl+Alt+Del reset and no clipboard paste
  * Emulator functions use Alt: Alt+Insert pastes the clipboard (Alt+F1..F4, Alt+F12 see
  * 68k-nkcemu.c, gdp64.c, mouse.c).
  */
@@ -273,10 +276,282 @@ int key_decode(SDL_Scancode sc, Uint16 mod, BYTE codes[2])
 }
 
 /*
+ * PS/2 RAW mode like PS2Keyboard.vhd (ports 0x6A / 0x6B)
+ */
+#define RAW_FIFO_SIZE 16        /* FPGA FIFO */
+#define KBD_BUF_SIZE 32         /* the keyboard buffers while the FPGA inhibits it (FIFO full) */
+#define ST_RX       0x80
+#define ST_TXERR    0x20
+#define ST_PARITY   0x10
+#define ST_OVL      0x08
+#define ST_TMO      0x04
+#define ST_RAW      0x01
+#define CTRL_FLUSH  0x80
+#define CTRL_IRQ    0x04
+#define CTRL_RAW    0x01
+
+static bool raw_mode, raw_irq_en;
+static BYTE raw_flags;          /* sticky status flags */
+static BYTE raw_fifo[RAW_FIFO_SIZE];
+static int raw_head, raw_count;
+static BYTE raw_last;           /* last byte read from 0x6B (FPGA keeps it) */
+
+/* emulated keyboard */
+static BYTE kbd_buf[KBD_BUF_SIZE];
+static int kbd_head, kbd_count;
+static BYTE kbd_param_cmd;      /* command waiting for its parameter (ED, F3, F0) */
+static BYTE kbd_last_sent;      /* for the resend command FE */
+static bool kbd_scanning;       /* F4 / F5 */
+static BYTE kbd_set;            /* scan code set (only set 2 is emulated) */
+
+/* keyboard -> FPGA: the FIFO takes bytes while not full, the rest waits in the keyboard */
+static void kbd_flush(void)
+{
+    while (kbd_count > 0 && raw_count < RAW_FIFO_SIZE)
+    {
+        raw_fifo[(raw_head + raw_count) % RAW_FIFO_SIZE] = kbd_buf[kbd_head];
+        raw_count++;
+        kbd_head = (kbd_head + 1) % KBD_BUF_SIZE;
+        kbd_count--;
+    }
+}
+
+static void kbd_send(BYTE b)
+{
+    if (kbd_count >= KBD_BUF_SIZE)
+    {
+        raw_flags |= ST_OVL;    /* keyboard buffer overrun: byte lost */
+        return;
+    }
+    kbd_buf[(kbd_head + kbd_count) % KBD_BUF_SIZE] = b;
+    kbd_count++;
+    if (b != 0xFE)
+        kbd_last_sent = b;
+    kbd_flush();
+}
+
+static void kbd_defaults(void)
+{
+    kbd_param_cmd = 0;
+    kbd_scanning = true;
+    kbd_set = 2;
+}
+
+/* host -> keyboard: answers like a PS/2 keyboard */
+static void kbd_command(BYTE b)
+{
+    if (kbd_param_cmd != 0 && b < 0xED)
+    {
+        if (kbd_param_cmd == 0xED)
+            log_info("PS/2 RAW: keyboard LEDs %02X", b & 7);
+        else if (kbd_param_cmd == 0xF0)
+        {
+            if (b == 0)
+            {
+                kbd_send(0xFA);
+                kbd_send(kbd_set);
+                kbd_param_cmd = 0;
+                return;
+            }
+            if (b != 2)
+                log_warn("PS/2 RAW: scan code set %d requested, only set 2 is emulated", b);
+        }
+        kbd_param_cmd = 0;
+        kbd_send(0xFA);
+        return;
+    }
+    kbd_param_cmd = 0;
+    switch (b)
+    {
+    case 0xED:                  /* set LEDs */
+    case 0xF3:                  /* typematic rate / delay */
+    case 0xF0:                  /* scan code set */
+        kbd_param_cmd = b;
+        kbd_send(0xFA);
+        break;
+    case 0xEE:                  /* echo */
+        kbd_send(0xEE);
+        break;
+    case 0xF2:                  /* read ID */
+        kbd_send(0xFA);
+        kbd_send(0xAB);
+        kbd_send(0x83);
+        break;
+    case 0xF4:                  /* enable scanning */
+        kbd_scanning = true;
+        kbd_send(0xFA);
+        break;
+    case 0xF5:                  /* disable scanning, defaults */
+        kbd_defaults();
+        kbd_scanning = false;
+        kbd_send(0xFA);
+        break;
+    case 0xF6:                  /* defaults */
+        kbd_defaults();
+        kbd_send(0xFA);
+        break;
+    case 0xFE:                  /* resend */
+        kbd_send(kbd_last_sent);
+        break;
+    case 0xFF:                  /* reset, self test passed */
+        kbd_defaults();
+        kbd_count = 0;
+        kbd_send(0xFA);
+        kbd_send(0xAA);
+        break;
+    default:
+        if (b >= 0xF7)
+            kbd_send(0xFA);     /* set 3 key type commands: accepted */
+        else
+            kbd_send(0xFE);     /* invalid command */
+        break;
+    }
+}
+
+static void raw_set_mode(bool raw)
+{
+    if (raw == raw_mode)
+        return;
+    raw_mode = raw;
+    /* the FPGA clears the FIFO on a mode switch */
+    raw_head = raw_count = 0;
+    fifo_head = fifo_count = 0;
+    kbd_head = kbd_count = 0;
+    /* RAW -> ASCII: the FPGA initialises the keyboard again (F3 00, F4, ED) */
+    kbd_defaults();
+    log_info("PS/2 keyboard: %s mode", raw ? "RAW" : "ASCII");
+}
+
+bool key_raw_mode(void)
+{
+    return raw_mode;
+}
+
+bool key_irq(void)
+{
+    return raw_mode && raw_irq_en && raw_count > 0;
+}
+
+BYTE key_p6a_in(void)
+{
+    const BYTE status = (raw_mode && raw_count > 0 ? ST_RX : 0) | raw_flags | (raw_mode ? ST_RAW : 0);
+    raw_flags = 0;              /* sticky flags are cleared by reading */
+    return status;
+}
+
+void key_p6a_out(BYTE b)
+{
+    raw_irq_en = (b & CTRL_IRQ) != 0;
+    if (b & CTRL_FLUSH)
+    {
+        raw_head = raw_count = 0;
+        fifo_head = fifo_count = 0;
+    }
+    raw_set_mode((b & CTRL_RAW) != 0);
+    kbd_flush();
+}
+
+BYTE key_p6b_in(void)
+{
+    if (!raw_mode)
+        return 0x00;
+    if (raw_count > 0)
+    {
+        raw_last = raw_fifo[raw_head];
+        raw_head = (raw_head + 1) % RAW_FIFO_SIZE;
+        raw_count--;
+        kbd_flush();
+    }
+    return raw_last;
+}
+
+void key_p6b_out(BYTE b)
+{
+    if (!raw_mode)
+    {
+        raw_flags |= ST_TXERR;  /* the send path belongs to the FPGA in ASCII mode */
+        return;
+    }
+    kbd_command(b);
+}
+
+/*
+ Make (release = false) or break code (set 2) of a key, returns the number of bytes,
+ 0 for an unknown key. Pause has no break code.
+ */
+int key_raw_scancode(SDL_Scancode sc, BYTE out[8], bool release)
+{
+    int code;
+    switch (sc)
+    {
+    case SDL_SCANCODE_LSHIFT: code = 0x12; break;
+    case SDL_SCANCODE_RSHIFT: code = 0x59; break;
+    case SDL_SCANCODE_LCTRL: code = 0x14; break;
+    case SDL_SCANCODE_RCTRL: code = 0x114; break;
+    case SDL_SCANCODE_LALT: code = 0x11; break;
+    case SDL_SCANCODE_RALT:
+    case SDL_SCANCODE_MODE: code = 0x111; break;        /* AltGr (X11: mode switch) */
+    case SDL_SCANCODE_LGUI: code = 0x11F; break;
+    case SDL_SCANCODE_RGUI: code = 0x127; break;
+    case SDL_SCANCODE_APPLICATION: code = 0x12F; break;
+    case SDL_SCANCODE_CAPSLOCK: code = 0x58; break;
+    case SDL_SCANCODE_NUMLOCKCLEAR: code = 0x77; break;
+    case SDL_SCANCODE_SCROLLLOCK: code = 0x7E; break;
+    case SDL_SCANCODE_PRINTSCREEN:
+        if (release)
+        {
+            const BYTE b[] = {0xE0, 0xF0, 0x7C, 0xE0, 0xF0, 0x12};
+            memcpy(out, b, sizeof(b));
+            return sizeof(b);
+        }
+        else
+        {
+            const BYTE b[] = {0xE0, 0x12, 0xE0, 0x7C};
+            memcpy(out, b, sizeof(b));
+            return sizeof(b);
+        }
+    case SDL_SCANCODE_PAUSE:
+        if (release)
+            return 0;
+        else
+        {
+            const BYTE b[] = {0xE1, 0x14, 0x77, 0xE1, 0xF0, 0x14, 0xF0, 0x77};
+            memcpy(out, b, sizeof(b));
+            return sizeof(b);
+        }
+    default:
+        code = ps2_scancode(sc);
+        if (code < 0)
+            return 0;
+        break;
+    }
+    int n = 0;
+    if (code & 0x100)
+        out[n++] = 0xE0;
+    if (release)
+        out[n++] = 0xF0;
+    out[n++] = (BYTE)code;
+    return n;
+}
+
+static void raw_key_event(SDL_Event *event)
+{
+    if (!kbd_scanning)
+        return;
+    BYTE b[8];
+    const int n = key_raw_scancode(event->key.keysym.scancode, b, event->type == SDL_KEYUP);
+    for (int i = 0; i < n; i++)
+        kbd_send(b[i]);
+}
+
+/*
  * KEY functions
  */
 BYTE key_p68_in()
 {
+    if (raw_mode)
+        return 0x80;            /* RAW mode: no NKC codes */
+
     // free clipoard text if all has benn pasted
     if ( (g_key.clipboardText != NULL)
          &&
@@ -312,7 +587,9 @@ void key_p68_out(BYTE b)
 BYTE key_p69_in()
 {
     /* Increment clipboard offset on strob bit reset */
-    if (g_key.clipboardOffset < g_key.clipboardLength)
+    if (raw_mode)
+        ;                       /* RAW mode: reading the DIP switches is no ACK */
+    else if (g_key.clipboardOffset < g_key.clipboardLength)
     {
         g_key.clipboardOffset++;
     }
@@ -334,11 +611,23 @@ void key_p69_out(BYTE b)
 
 void key_event(SDL_Event* event)
 {
-    if (event->type != SDL_KEYDOWN)
-        return;                 /* releasing a key has no effect (FPGA) */
+    if (event->type != SDL_KEYDOWN && event->type != SDL_KEYUP)
+        return;
 
     const SDL_Keycode sym = event->key.keysym.sym;
     Uint16 mod = event->key.keysym.mod;
+    if (raw_mode)
+    {
+        /* emulator functions (Alt+F1..F4, Alt+Insert, Alt+F12) are not passed to the NKC */
+        if ((mod & KMOD_ALT) && (sym == SDLK_F1 || sym == SDLK_F2 || sym == SDLK_F3 ||
+                                 sym == SDLK_F4 || sym == SDLK_F12 || sym == SDLK_INSERT))
+            return;
+        raw_key_event(event);
+        return;
+    }
+    if (event->type != SDL_KEYDOWN)
+        return;                 /* releasing a key has no effect (FPGA, ASCII mode) */
+
     /* AltGr key held but not reported as modifier (depends on the X11 keyboard mapping) */
     const Uint8 *state = SDL_GetKeyboardState(NULL);
     if (state[SDL_SCANCODE_RALT] || state[SDL_SCANCODE_MODE])
@@ -378,6 +667,14 @@ void key_reset()
 {
 	g_key.keyReg68 = 0x80; /* reset status to no key pressed */
     fifo_head = fifo_count = 0;
+    raw_mode = false;
+    raw_irq_en = false;
+    raw_flags = 0;
+    raw_head = raw_count = 0;
+    raw_last = 0;
+    kbd_head = kbd_count = 0;
+    kbd_last_sent = 0xAA;
+    kbd_defaults();
     g_key.keyReg69 = g_config.keyDILSwitches; /* DIL settings from config */
 	clipboard_reset();
 	return;

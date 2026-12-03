@@ -42,6 +42,8 @@
 #define CENT_STB 0x49         // Cent read strobe = command/status register
 #define KEY_DATA 0x68         // Key status/data keyboard register
 #define KEY_DIP 0x69          // Key data DIP switches register
+#define KEY_CTRL 0x6A         // PS/2 RAW mode: control / status register (Tang Nano SoC)
+#define KEY_RAW 0x6B          // PS/2 RAW mode: byte from / to the keyboard
 #define GDP_PAGE 0x60         // GDP page register
 #define GDP_SCROLL 0x61       // GDP HardscrolL) register
 #define GDP_CMD 0x70          // Basis of GDP registers
